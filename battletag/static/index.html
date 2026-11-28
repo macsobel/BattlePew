@@ -1078,8 +1078,40 @@
     /* Draggable roster rows (Teams panel): a grip handle signals that the
        row can be grabbed and moved to another team. */
     .gun-row.draggable {
+      position: relative;
       grid-template-columns: auto auto 1fr auto;
       cursor: grab;
+      transition: margin 0.14s ease, opacity 0.12s ease;
+    }
+
+    .gun-row.draggable.drop-before {
+      margin-top: 28px;
+    }
+
+    .gun-row.draggable.drop-after {
+      margin-bottom: 28px;
+    }
+
+    .gun-row.draggable.drop-before::before,
+    .gun-row.draggable.drop-after::after {
+      content: "";
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--bt-orange);
+      box-shadow: 0 0 8px rgba(240, 102, 16, 0.55);
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .gun-row.draggable.drop-before::before {
+      top: -16px;
+    }
+
+    .gun-row.draggable.drop-after::after {
+      bottom: -16px;
     }
 
     .gun-row.draggable:active {
@@ -1695,6 +1727,41 @@
 
     /* Race Order panel (step 2): order badges, bench/drop controls.
        Cards reuse the .gun-row/.team-group patterns. */
+    .gun-row.draggable.race-row {
+      grid-template-columns: auto auto auto 1fr auto;
+    }
+
+    .race-group-racing {
+      background: rgba(240, 102, 16, 0.05);
+      border-color: rgba(240, 102, 16, 0.35);
+    }
+
+    .race-group-racing .team-group-name::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--bt-orange);
+      margin-right: 7px;
+      vertical-align: -1px;
+    }
+
+    .race-group-bench {
+      background: rgba(100, 110, 130, 0.04);
+    }
+
+    .race-group-bench .team-group-name::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      margin-right: 7px;
+      vertical-align: -1px;
+    }
+
     .race-order-num {
       display: inline-flex;
       align-items: center;
@@ -1709,27 +1776,47 @@
       flex: none;
     }
 
-    .race-roster-x-btn,
-    .race-roster-add-btn {
-      font-family: var(--font-display);
-      font-size: 0.8rem;
-      font-weight: 800;
-      border-radius: 999px;
+    .race-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      font-size: 1rem;
+      font-weight: 900;
+      line-height: 1;
       cursor: pointer;
-      padding: 4px 10px;
       flex: none;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
     }
 
-    .race-roster-x-btn {
+    .race-toggle-btn:active {
+      transform: scale(0.92);
+    }
+
+    .race-toggle-btn.racing {
+      color: var(--team-green);
+      background: rgba(24, 169, 87, 0.1);
+      border: 2px solid var(--team-green);
+    }
+
+    .race-toggle-btn.racing:hover {
+      color: #FFFFFF;
+      background: var(--team-red);
+      border-color: var(--team-red);
+    }
+
+    .race-toggle-btn.sitting {
       color: var(--team-red);
-      background: #FFFFFF;
+      background: rgba(212, 25, 0, 0.08);
       border: 2px solid var(--team-red);
     }
 
-    .race-roster-add-btn {
+    .race-toggle-btn.sitting:hover {
       color: #FFFFFF;
       background: var(--team-green);
-      border: 2px solid var(--team-green);
+      border-color: var(--team-green);
     }
 
     .race-sitter-row {
@@ -4243,7 +4330,7 @@
         <section class="bt-panel" id="raceOrderPanel" style="display: none;">
           <div class="bt-panel-header">
             <h3><span class="accent-pip"></span> Race Order</h3>
-            <span class="panel-caption">Drag to reorder. ✕ sits a player out (they stay paired). Order locks at match start.</span>
+            <span class="panel-caption">Drag to reorder. Tap ✓ / ✕ to sit out or rejoin (players stay paired). Order locks at match start.</span>
           </div>
           <div class="bt-panel-body">
             <div class="teams-groups" id="raceRosterGroups"></div>
@@ -5912,8 +5999,9 @@
         const teamId = parseInt(t.id, 10);
         const players = (members[teamId] || []).slice().sort((a, b) => a.gun_num - b.gun_num);
         const cards = players.map((p) => `
-          <div class="gun-row draggable" draggable="true"
-              ondragstart="onTeamDragStart(event, ${p.gun_num})" ondragend="onTeamDragEnd(event)">
+          <div class="gun-row draggable" draggable="true" data-gun-num="${p.gun_num}"
+              ondragstart="onTeamDragStart(event, ${p.gun_num})" ondragend="onTeamDragEnd(event)"
+              ondragover="onTeamCardDragOver(event, ${p.gun_num})">
             <span class="drag-grip" title="Drag to another team">⋮⋮</span>
             <span class="gun-avatar-btn" style="cursor: default;">
               <img src="/static/assets/textures/Avatars/64x/${p.avatar}.png" alt="${p.avatar}" />
@@ -5956,10 +6044,29 @@
       ev.currentTarget.classList.add('dragging');
     }
 
+    function clearDropIndicators() {
+      document.querySelectorAll('.gun-row.drop-before, .gun-row.drop-after').forEach((el) => {
+        el.classList.remove('drop-before', 'drop-after');
+      });
+    }
+
     function onTeamDragEnd() {
       draggedGunNum = null;
+      clearDropIndicators();
       document.querySelectorAll('.team-group.drag-over').forEach((el) => el.classList.remove('drag-over'));
       document.querySelectorAll('.gun-row.dragging').forEach((el) => el.classList.remove('dragging'));
+    }
+
+    function onTeamCardDragOver(ev, targetGunNum) {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'move';
+      const group = ev.currentTarget.closest('.team-group');
+      if (group) group.classList.add('drag-over');
+      clearDropIndicators();
+      if (draggedGunNum === targetGunNum) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const isAfter = ev.clientY > rect.top + rect.height / 2;
+      ev.currentTarget.classList.add(isAfter ? 'drop-after' : 'drop-before');
     }
 
     function onTeamDragOver(ev) {
@@ -5973,11 +6080,13 @@
       // pointer actually leaves the group.
       if (!ev.currentTarget.contains(ev.relatedTarget)) {
         ev.currentTarget.classList.remove('drag-over');
+        clearDropIndicators();
       }
     }
 
     function onTeamDrop(ev, teamId) {
       ev.preventDefault();
+      clearDropIndicators();
       ev.currentTarget.classList.remove('drag-over');
       const gunNum = draggedGunNum || parseInt(ev.dataTransfer.getData('text/plain'), 10);
       draggedGunNum = null;
@@ -6012,9 +6121,9 @@
         if (!orderNums.includes(p.gun_num) && !benchNums.includes(p.gun_num)) orderNums.push(p.gun_num);
       });
       const raceCard = (p, idx) => `
-        <div class="gun-row draggable" draggable="true" data-gun-num="${p.gun_num}"
+        <div class="gun-row draggable race-row" draggable="true" data-gun-num="${p.gun_num}"
             ondragstart="onRaceDragStart(event, ${p.gun_num})" ondragend="onRaceDragEnd(event)"
-            ondragover="onRaceDragOver(event)" ondragleave="onTeamDragLeave(event)" ondrop="onRaceDropOn(event, ${p.gun_num})">
+            ondragover="onRaceCardDragOver(event, ${p.gun_num})" ondrop="onRaceDropOn(event, ${p.gun_num})">
           <span class="drag-grip" title="Drag to reorder">⋮⋮</span>
           <span class="race-order-num">${idx + 1}</span>
           <span class="gun-avatar-btn" style="cursor: default;">
@@ -6029,9 +6138,8 @@
               <span>${p.gun_online === false ? 'T-Blaster: OFFLINE' : (p.vest_ok ? 'Vest: Connected' : 'Vest: Not detected')}</span>
             </div>
           </div>
-          <div style="text-align: right; display: flex; align-items: center; gap: 6px;">
-            ${readyMarkHtml(p)}
-            <button type="button" class="race-roster-x-btn" onclick="raceBenchPlayer(${p.gun_num})" title="Sit this player out — they stay paired">✕ Sit out</button>
+          <div style="text-align: right; display: flex; align-items: center;">
+            <button type="button" class="race-toggle-btn racing" onclick="raceBenchPlayer(${p.gun_num})" title="Tap to sit out (stays paired)">✓</button>
           </div>
         </div>`;
       const benchCard = (p) => `
@@ -6050,12 +6158,12 @@
               <span>Sitting out — stays paired</span>
             </div>
           </div>
-          <div style="text-align: right;">
-            <button type="button" class="race-roster-add-btn" onclick="raceAddPlayer(${p.gun_num})" title="Add back to the race (goes last)">+ Race</button>
+          <div style="text-align: right; display: flex; align-items: center;">
+            <button type="button" class="race-toggle-btn sitting" onclick="raceAddPlayer(${p.gun_num})" title="Tap to add back to the race">✕</button>
           </div>
         </div>`;
       container.innerHTML = `
-        <div class="team-group"
+        <div class="team-group race-group-racing"
             ondragover="onRaceDragOver(event)" ondragleave="onTeamDragLeave(event)" ondrop="onRaceDropGroup(event, true)">
           <div class="team-group-header">
             <span class="team-group-name">Racing · in run order</span>
@@ -6063,7 +6171,7 @@
           </div>
           ${orderNums.map((n, i) => raceCard(byNum[n], i)).join('') || '<div class="team-drop-hint">Drop racers here</div>'}
         </div>
-        <div class="team-group"
+        <div class="team-group race-group-bench"
             ondragover="onRaceDragOver(event)" ondragleave="onTeamDragLeave(event)" ondrop="onRaceDropGroup(event, false)">
           <div class="team-group-header">
             <span class="team-group-name">Sitting out</span>
@@ -6074,9 +6182,11 @@
     }
 
     let draggedRaceGunNum = null;
+    let raceDropAfter = false;
 
     function onRaceDragStart(ev, gunNum) {
       draggedRaceGunNum = gunNum;
+      raceDropAfter = false;
       ev.dataTransfer.effectAllowed = 'move';
       ev.dataTransfer.setData('text/plain', String(gunNum));
       ev.currentTarget.classList.add('dragging');
@@ -6084,8 +6194,23 @@
 
     function onRaceDragEnd() {
       draggedRaceGunNum = null;
+      raceDropAfter = false;
+      clearDropIndicators();
       document.querySelectorAll('.team-group.drag-over').forEach((el) => el.classList.remove('drag-over'));
       document.querySelectorAll('.gun-row.dragging').forEach((el) => el.classList.remove('dragging'));
+    }
+
+    function onRaceCardDragOver(ev, targetGunNum) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.dataTransfer.dropEffect = 'move';
+      const group = ev.currentTarget.closest('.team-group');
+      if (group) group.classList.add('drag-over');
+      clearDropIndicators();
+      if (draggedRaceGunNum === targetGunNum) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      raceDropAfter = ev.clientY > rect.top + rect.height / 2;
+      ev.currentTarget.classList.add(raceDropAfter ? 'drop-after' : 'drop-before');
     }
 
     function onRaceDragOver(ev) {
@@ -6100,7 +6225,7 @@
       return { order: [...(roster.order || [])], bench: [...(roster.bench || [])] };
     }
 
-    function raceMovePlayer(gunNum, targetGunNum, toBench) {
+    function raceMovePlayer(gunNum, targetGunNum, toBench, insertAfter = false) {
       const { order, bench } = raceCurrentRoster();
       const fromOrder = order.indexOf(gunNum);
       const fromBench = bench.indexOf(gunNum);
@@ -6109,7 +6234,8 @@
       if (toBench) {
         bench.push(gunNum);
       } else if (targetGunNum != null && order.includes(targetGunNum)) {
-        order.splice(order.indexOf(targetGunNum), 0, gunNum);
+        const idx = order.indexOf(targetGunNum);
+        order.splice(insertAfter ? idx + 1 : idx, 0, gunNum);
       } else {
         order.push(gunNum);
       }
@@ -6120,17 +6246,22 @@
       ev.preventDefault();
       ev.stopPropagation();
       const gunNum = draggedRaceGunNum || parseInt(ev.dataTransfer.getData('text/plain'), 10);
+      const after = raceDropAfter;
       draggedRaceGunNum = null;
+      raceDropAfter = false;
+      clearDropIndicators();
       document.querySelectorAll('.team-group.drag-over').forEach((el) => el.classList.remove('drag-over'));
       if (!gunNum || gunNum === targetGunNum) return;
-      raceMovePlayer(gunNum, targetGunNum, false);
+      raceMovePlayer(gunNum, targetGunNum, false, after);
     }
 
     function onRaceDropGroup(ev, toRacing) {
       ev.preventDefault();
+      clearDropIndicators();
       ev.currentTarget.classList.remove('drag-over');
       const gunNum = draggedRaceGunNum || parseInt(ev.dataTransfer.getData('text/plain'), 10);
       draggedRaceGunNum = null;
+      raceDropAfter = false;
       if (!gunNum) return;
       raceMovePlayer(gunNum, null, !toRacing);
     }
