@@ -212,6 +212,12 @@ The tests cover packet framing, status decoding, configuration packets and game 
 
 ---
 
+## 🙏 Acknowledgements
+
+BattlePew stands on work done by people who kept Battle Tag alive after Ubisoft moved on. **Efeion's [Unofficial BattleTag](https://sourceforge.net/projects/battletag/)** (Java, GPLv3, 2012–2015) is the only prior code that ever spoke HID to a UbiConnect — studying it showed us the message framing and pairing flow that BattlePew's own implementation is built around, and our USB captures of the original game confirmed and corrected the details. **perotinus's btasm and btbase** documented the gun-bytecode model and the T-Base RFID tag format. While BattlePew doesn't use their code, their work helped us decode how to communicate with the UbiConnect and T-Blasters.
+
+---
+
 ## 📄 License
 
 MIT License — see [LICENSE](LICENSE). Ubisoft Battle Tag assets and audio are property of Ubisoft Entertainment and are not distributed with this repository.
