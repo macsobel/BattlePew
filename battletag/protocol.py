@@ -282,10 +282,15 @@ def decode_0x84_profile(reply: bytes) -> dict[str, Any]:
     idx = (icon_raw - 1) % len(AVATAR_NAMES) if 1 <= icon_raw <= 12 else icon_raw % len(AVATAR_NAMES)
     avatar = AVATAR_NAMES[idx]
     name_bytes = bytes(reply[14 : 3 + reply[0]])
-    try:
-        name = name_bytes.decode("utf-16-be", errors="replace").rstrip("\x00").strip()
-    except Exception:
+    if not name_bytes or all(b in (0x00, 0xFF) for b in name_bytes):
         name = ""
+    else:
+        try:
+            name = name_bytes.decode("utf-16-be", errors="replace").rstrip("\x00").strip()
+        except Exception:
+            name = ""
+        if "\uffff" in name or "\ufffd" in name:
+            name = ""
     return {
         "name": name,
         "icon_index": idx + 1,

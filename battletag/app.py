@@ -950,7 +950,7 @@ async def api_trigger_pairing() -> JSONResponse:
     await broadcast_state()
 
     try:
-        paired = await asyncio.to_thread(engine.hw.init_and_pair, 8, 8.0)
+        paired = await asyncio.to_thread(engine.hw.init_and_pair, 8, 20.0)
     finally:
         engine.phase = "LOBBY"
     if paired:
@@ -962,6 +962,14 @@ async def api_trigger_pairing() -> JSONResponse:
         engine.audio.play_ui("GunDetect.wav", subtitle=f"Paired {len(paired)} T-Blasters!")
     await broadcast_state()
     return JSONResponse({"ok": True, "paired_count": len(engine.players)})
+
+
+@app.post("/api/pair/stop")
+async def api_stop_pairing() -> JSONResponse:
+    """Stop an active manual pairing scan early."""
+    if engine.hw is not None and hasattr(engine.hw, "cancel_pairing"):
+        engine.hw.cancel_pairing()
+    return JSONResponse({"ok": True})
 
 
 @app.post("/api/upload")
@@ -1569,34 +1577,40 @@ async def _run_match_lifecycle() -> None:
             # starts. The trigger poll runs ~4x/s (a pull is a human
             # action; the 0xC2 query is one extra packet per cycle),
             # the prompt every ~5 s, matching the match-level wait.
-            if engine.mode_name == "TagThenShoot" and not engine.use_simulator and engine.hw:
+            if engine.mode_name == "TagThenShoot":
                 rs = engine.race_state
-                race_prompt_tick += 1
-                if rs.get("turn_phase") == "WAIT_TRIGGER" and rs.get("active_gun_id") is not None:
-                    gid = rs["active_gun_id"]
-                    if race_prompt_tick % 100 == 0:
-                        await asyncio.to_thread(engine.hw.send_manual_launch_prompt, gid)
-                    if race_prompt_tick % 5 == 0:
-                        pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
-                        if not pulled:
-                            rs["trigger_armed"] = True
-                        elif rs.get("trigger_armed", True):
-                            engine._turn_triggered = True
-                elif rs.get("turn_phase") == "COUNTDOWN" and not rs.get("countdown_sent", True):
-                    rs["countdown_sent"] = True
-                    gid = rs.get("active_gun_id")
-                    ok = await _send_race_countdown(gid, int(rs.get("countdown_seconds", 5)))
-                    if not ok:
-                        # Never abort a race mid-match for a failed
-                        # countdown echo: retry once (done above),
-                        # toast, and let the engine countdown carry
-                        # the run. Other modes keep their abort.
-                        await _broadcast_toast(
-                            "Countdown echo failed — continuing without the gun countdown.",
-                            kind="countdown_echo_failed",
-                        )
-                    else:
-                        await asyncio.to_thread(engine.hw.drain_stale_echoes, 0.4)
+                pending_go = rs.get("turn_gameover_pending")
+                if pending_go:
+                    rs["turn_gameover_pending"] = None
+                    if not engine.use_simulator and engine.hw and engine.hardware_write_confirmed:
+                        await asyncio.to_thread(engine.hw.send_game_over, pending_go, engine.mode_name)
+                if not engine.use_simulator and engine.hw:
+                    race_prompt_tick += 1
+                    if rs.get("turn_phase") == "WAIT_TRIGGER" and rs.get("active_gun_id") is not None:
+                        gid = rs["active_gun_id"]
+                        if race_prompt_tick % 100 == 0:
+                            await asyncio.to_thread(engine.hw.send_manual_launch_prompt, gid)
+                        if race_prompt_tick % 5 == 0:
+                            pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
+                            if not pulled:
+                                rs["trigger_armed"] = True
+                            elif rs.get("trigger_armed", True):
+                                engine._turn_triggered = True
+                    elif rs.get("turn_phase") == "COUNTDOWN" and not rs.get("countdown_sent", True):
+                        rs["countdown_sent"] = True
+                        gid = rs.get("active_gun_id")
+                        ok = await _send_race_countdown(gid, int(rs.get("countdown_seconds", 5)))
+                        if not ok:
+                            # Never abort a race mid-match for a failed
+                            # countdown echo: retry once (done above),
+                            # toast, and let the engine countdown carry
+                            # the run. Other modes keep their abort.
+                            await _broadcast_toast(
+                                "Countdown echo failed — continuing without the gun countdown.",
+                                kind="countdown_echo_failed",
+                            )
+                        else:
+                            await asyncio.to_thread(engine.hw.drain_stale_echoes, 0.4)
             elif engine.mode_name == "OldFashionDuel" and engine.duel_state.get("is_tournament"):
                 ds = engine.duel_state
                 pending_go = ds.get("pairing_gameover_pending")
@@ -1642,6 +1656,13 @@ async def _run_match_lifecycle() -> None:
                     poll_gids = [g for g in (ds.get("active_pair") or []) if g in engine.players]
                 else:
                     poll_gids = []
+            elif engine.mode_name == "TagThenShoot":
+                rs = engine.race_state
+                active_gid = rs.get("active_gun_id")
+                if rs.get("turn_phase") == "RUNNING" and active_gid in engine.players:
+                    poll_gids = [active_gid]
+                else:
+                    poll_gids = []
             else:
                 poll_gids = sorted(engine.players.keys())
             for gid in poll_gids:
@@ -1650,7 +1671,7 @@ async def _run_match_lifecycle() -> None:
                 if engine.mode_name == "OldFashionDuel":
                     downlink = int(engine.duel_state.get("phase_code", 2))
                 elif engine.mode_name == "TagThenShoot":
-                    downlink = player.frags
+                    downlink = player.tower_hits
 
                 if engine.use_simulator:
                     st = engine.sim.poll_gun(gid, engine.mode_name, downlink_word=downlink)

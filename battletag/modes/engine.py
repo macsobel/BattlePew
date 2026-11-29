@@ -285,7 +285,7 @@ DEFAULT_GLOBAL_SETTINGS_PATH: Path = get_user_data_dir() / "global_settings.json
 # Consecutive silent C1 sweeps before a gun counts as vest-less in the lobby.
 # One missed reply is normal RF behavior (a poll can go unanswered and be
 # answered on the next cycle), so a single silence never flips the display.
-VEST_SILENT_SWEEPS_TO_DISCONNECT = 2
+VEST_SILENT_SWEEPS_TO_DISCONNECT = 5
 # During a live match, guns are busy streaming 0x95/0x97 traffic and players
 # move around, so transient C1 00 or missed C1 replies are much more common.
 # Require 4 consecutive misses (~20 s at 5 s sweeps) before warning mid-game.

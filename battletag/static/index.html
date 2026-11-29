@@ -1819,6 +1819,18 @@
       border-color: var(--team-green);
     }
 
+    .race-toggle-btn.lobby-not-ready {
+      color: var(--team-red);
+      background: rgba(212, 25, 0, 0.08);
+      border: 2px solid var(--team-red);
+    }
+
+    .race-toggle-btn.lobby-not-ready:hover {
+      color: #FFFFFF;
+      background: var(--team-red);
+      border-color: var(--team-red);
+    }
+
     .race-sitter-row {
       display: flex;
       align-items: center;
@@ -4250,7 +4262,7 @@
             <h3><span class="accent-pip"></span> Player Setup</h3>
             <div style="display: flex; gap: 8px; align-items: center;">
               <span id="pairCountLabel" style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted);"></span>
-              <button type="button" class="btn btn-outline btn-sm" onclick="triggerPairing()">Manual Pair</button>
+              <button type="button" id="manualPairBtn" class="btn btn-outline btn-sm" onclick="triggerPairing()" title="Listen for new T-Blasters to pair">Pair T-Blaster</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="unpairGuns()" title="Clear roster">Clear</button>
             </div>
           </div>
@@ -5956,10 +5968,11 @@
                 </div>
               </div>
 
-              <div style="text-align: right;">
-                ${readyMarkHtml(p)}
+              <div style="text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
+                ${state.phase === 'LOBBY'
+                  ? `<button type="button" class="race-toggle-btn ${(p.gun_online !== false && p.vest_ok) ? 'racing' : 'lobby-not-ready'}" onclick="removePlayer(${p.gun_num})" title="Click to remove this player (can re-join on next pairing scan)">${(p.gun_online !== false && p.vest_ok) ? '✓' : '✕'}</button>`
+                  : readyMarkHtml(p)}
                 ${writeIndicatorHtml(p, state)}
-                ${state.phase === 'LOBBY' ? `<div><button type="button" class="gun-remove-btn" onclick="removePlayer(${p.gun_num})" title="Remove this player — the gun can re-join on the next pairing scan">Remove</button></div>` : ''}
               </div>
             </div>
           `;
@@ -9122,12 +9135,50 @@
       }
     }
 
+    let isPairingScanActive = false;
+
     async function triggerPairing() {
       initAudio();
+      const btn = document.getElementById('manualPairBtn');
+      if (isPairingScanActive) {
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Stopping…';
+        }
+        try {
+          await fetch('/api/pair/stop', { method: 'POST' });
+        } catch (err) {
+          console.error(err);
+        }
+        return;
+      }
+      isPairingScanActive = true;
+      let remaining = 20;
+      let timer = null;
+      if (btn) {
+        btn.classList.remove('btn-outline');
+        btn.classList.add('btn-primary');
+        btn.textContent = `Stop Pairing (${remaining}s)`;
+        timer = setInterval(() => {
+          remaining = Math.max(1, remaining - 1);
+          if (isPairingScanActive && !btn.disabled) {
+            btn.textContent = `Stop Pairing (${remaining}s)`;
+          }
+        }, 1000);
+      }
       try {
         await fetch('/api/pair', { method: 'POST' });
       } catch (err) {
         console.error(err);
+      } finally {
+        isPairingScanActive = false;
+        if (timer) clearInterval(timer);
+        if (btn) {
+          btn.disabled = false;
+          btn.classList.remove('btn-primary');
+          btn.classList.add('btn-outline');
+          btn.textContent = 'Pair T-Blaster';
+        }
       }
     }
 

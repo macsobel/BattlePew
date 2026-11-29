@@ -5,21 +5,25 @@
     "steps": [
       {
         "send": "010001FFFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
-        "expect_prefix": "0A0001FF000000386D01000010",
+        "expect_prefix": "0A0001FF",
+        "capture_proxy_ref_bytes": [
+          5,
+          13
+        ],
         "wait_ms": 2000,
-        "note": "Pair poll 01 00 01 FF; expect the UbiConnect 0x01 init reply."
+        "note": "Pair poll 01 00 01 FF; expect the UbiConnect 0x01 init reply and capture its 8-byte reference."
       },
       {
-        "send": "0A001201010000386D010000108A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
+        "send": "0A00120101{{proxy_ref}}8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
         "expect_prefix": null,
         "wait_ms": 300,
-        "note": "Init ack 0A 00 12 ...; no device reply expected \u2014 the host speaks next."
+        "note": "Init ack 0A 00 12 01 01 + live UbiConnect reference; no device reply expected \u2014 the host speaks next."
       },
       {
-        "send": "00010401010000386D010000108A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
-        "expect_prefix": "04010400010000",
+        "send": "0001040101{{proxy_ref}}8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
+        "expect_prefix": "040104",
         "wait_ms": 2000,
-        "note": "Revision request 00 01 04; expect the UbiConnect revision reply (BE revision 0x00010000)."
+        "note": "Revision request 00 01 04; expect any UbiConnect 0x04 revision reply."
       }
     ]
   },
@@ -37,13 +41,13 @@
         "note": "Gun repeats IN 10 00 12 ... until acked. Aaron must put the gun in pairing mode FIRST. Capture the device ref (report bytes 3..11) from the live request \u2014 it differs every session."
       },
       {
-        "send": "01001301010000386D010000108A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
+        "send": "0100130101{{proxy_ref}}8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
         "expect_prefix": null,
         "wait_ms": 300,
         "note": "Pair start 01 00 13 01."
       },
       {
-        "send": "01001300010000386D010000108A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
+        "send": "0100130001{{proxy_ref}}8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFAFA8A7FFA",
         "expect_prefix": null,
         "wait_ms": 300,
         "note": "Pair stop 01 00 13 00."

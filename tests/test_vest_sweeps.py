@@ -105,11 +105,14 @@ def test_apply_vest_states_reports_replies_immediately() -> None:
 
 
 def test_apply_vest_states_tolerates_one_silent_sweep() -> None:
+    from battletag.modes import VEST_SILENT_SWEEPS_TO_DISCONNECT
+
     eng, gids = _engine_gids()
-    # First silent sweep: still shown connected, no change reported.
-    assert eng.apply_vest_states({}) == []
-    assert all(eng.players[g].vest_ok for g in gids)
-    # Second consecutive silent sweep: both flip to vest-less.
+    # Silent sweeps below threshold: still shown connected, no change reported.
+    for _ in range(VEST_SILENT_SWEEPS_TO_DISCONNECT - 1):
+        assert eng.apply_vest_states({}) == []
+        assert all(eng.players[g].vest_ok for g in gids)
+    # Threshold consecutive silent sweep: both flip to vest-less.
     changed = eng.apply_vest_states({})
     assert sorted(p.gun_id for p, _ in changed) == gids
     assert all(not eng.players[g].vest_ok for g in gids)

@@ -134,6 +134,10 @@ class TagThenShootMode(GameMode):
             # race_next_gun_id; None on the final run, in solo
             # races, and once the race is DONE.
             "next_gun_id": None,
+            # Per-turn 0x94 game-over packet queued for the active gun
+            # when its run ends so it stops prompting "Scan T-Base X"
+            # during subsequent players' turns.
+            "turn_gameover_pending": None,
         }
         self._refresh_race_next_gun_id(ctx)
         if first is not None:
@@ -565,6 +569,8 @@ class TagThenShootMode(GameMode):
         rs["turn_phase"] = "TURN_END"
         rs["beat_ends_at"] = now + 3.0
         rs["elapsed"] = elapsed
+        if gid is not None:
+            rs["turn_gameover_pending"] = {gid: completed}
         if player is None:
             return
         # Match-best compares against every finish recorded BEFORE
@@ -634,6 +640,7 @@ class TagThenShootMode(GameMode):
         order = rs.get("turn_order", [])
         max_rounds = int(rs.get("max_rounds", 1))
         rs["turn_index"] = int(rs.get("turn_index", 0)) + 1
+        rs["turn_gameover_pending"] = None
         if not order or rs["turn_index"] >= len(order) * max_rounds:
             rs["turn_phase"] = "DONE"
             rs["active_gun_id"] = None
@@ -734,6 +741,7 @@ class TagThenShootMode(GameMode):
                 recorded = True
         rs["turn_phase"] = "DONE"
         rs["active_gun_id"] = None
+        rs["turn_gameover_pending"] = None
         self._refresh_race_next_gun_id(ctx)
         return recorded
 
@@ -851,6 +859,14 @@ class TagThenShootMode(GameMode):
                 # so a stray tower shot during someone else's turn
                 # never leaks into a later turn as phantom credit.
                 if not self._race_run_active(ctx, player):
+                    continue
+                # Enforce scan-then-shoot order: at most one tower hit
+                # per T-Base already tagged in this run, so shooting
+                # the UbiConnect tower early or spamming it cannot
+                # cheese extra points or skip the final shot.
+                allowed = max(0, player.tags - player.tower_hits)
+                delta = min(delta, allowed)
+                if delta <= 0:
                     continue
                 player.tower_hits += delta
                 player.score += delta

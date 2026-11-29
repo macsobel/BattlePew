@@ -456,7 +456,9 @@ class RealHIDTransport:
         self.sequences = load_mode_sequences()
         self.ubiconnect_hits: dict[int, int] = {}
         self.last_profile_replies: dict[int, bytes] = {}
+        self._proxy_ref: str | None = None
         self._io_lock = threading.RLock()
+        self._pair_cancel = threading.Event()
         self._last_upload_send_ts: float = 0.0
         self._last_upload_ack_ts: float = 0.0
         self.upload_failed_guns: list[int] = []
@@ -526,14 +528,18 @@ class RealHIDTransport:
         self.dev.open_path(devices[0]["path"])
         self.log(f"Opened UbiConnect device: {devices[0].get('product_string', 'UbiConnect')}")
 
-    @_serialized
-    def close(self) -> None:
+    def _close_device_only(self) -> None:
+        """Close the HID handle without closing the transport log file."""
         if self.dev is not None:
             try:
                 self.dev.close()
             except Exception:
                 pass
             self.dev = None
+
+    @_serialized
+    def close(self) -> None:
+        self._close_device_only()
         if self._log_file is not None:
             try:
                 self._log_file.close()
@@ -644,6 +650,8 @@ class RealHIDTransport:
                 continue
 
             payload_hex = step["send"]
+            if "{{proxy_ref}}" in payload_hex:
+                payload_hex = payload_hex.replace("{{proxy_ref}}", self._proxy_ref or "0000000000000000")
             if "{{ref}}" in payload_hex or "{{ref6}}" in payload_hex:
                 if ref is None:
                     self.log("  FAIL: send needs {{ref}} but no ref captured")
@@ -694,6 +702,10 @@ class RealHIDTransport:
                 self.log(f"  FAIL: no reply starting with {expect} within {wait_ms} ms")
                 return False
             self.log(f"  IN  {matched.hex().upper()}")
+            if "capture_proxy_ref_bytes" in step:
+                a, b = step["capture_proxy_ref_bytes"]
+                self._proxy_ref = matched[a:b].hex().upper()
+                self.log(f"  Captured UbiConnect ref: {self._proxy_ref}")
             if len(matched) >= 3 and matched[2] == 0x84:
                 self.last_profile_replies[matched[1]] = matched
 
@@ -743,11 +755,26 @@ class RealHIDTransport:
         if self.initialized:
             return True
         self._require_write_permission()
+        if self.dev is None:
+            try:
+                self.open()
+            except Exception as exc:
+                self.log(f"INIT: UbiConnect not available ({exc})")
+                return False
         self.log("=== INIT ===")
         init_seq = self.sequences["init"]
         if not self.run_sequence(init_seq):
-            self.log("FAIL: init sequence")
-            return False
+            self.log("FAIL: init sequence — closing stale HID handle and retrying reopen")
+            self._close_device_only()
+            try:
+                self.open()
+            except Exception as exc:
+                self.log(f"INIT: reopen failed ({exc})")
+                return False
+            if not self.run_sequence(init_seq):
+                self.log("FAIL: init sequence after HID reopen")
+                self._close_device_only()
+                return False
         self.initialized = True
         self.log("INIT: complete")
         return True
@@ -1008,54 +1035,76 @@ class RealHIDTransport:
         """A fresh pairing scan starts: host-removed guns may pair again."""
         self.ignored_refs.clear()
 
+    def cancel_pairing(self) -> None:
+        """Signal an in-progress init_and_pair scan to stop early."""
+        self._pair_cancel.set()
+
     @_serialized
     def init_and_pair(
         self,
         expected_guns: int = 2,
-        pair_timeout_s: float = 12.0,
+        pair_timeout_s: float = 20.0,
         progress_cb: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """Run init.json and pair guns using the exact freefrag_single_gun.py handshake."""
         self._require_write_permission()
+        self._pair_cancel.clear()
         if not self.ensure_initialized():
             return []
 
         self.log(f"=== COLLECT PAIRING ANNOUNCEMENTS (up to {pair_timeout_s:.0f}s) ===")
+        # Unlock the UbiConnect's pairing window (01 00 13 01) so blasters
+        # previously paired to a different UbiConnect can announce and pair.
+        try:
+            self.write_packet(bytes([0x01, 0x00, 0x13, 0x01]))
+            time.sleep(0.15)
+        except Exception as exc:
+            self.log(f"  WARNING: Pair start (01 00 13 01) failed: {exc}")
+
         gun_refs: dict[str, bytes] = {}
         start_time = time.time()
         last_new_ref_ts = start_time
-        while (time.time() - start_time) < pair_timeout_s:
+        try:
+            while (time.time() - start_time) < pair_timeout_s:
+                if self._pair_cancel.is_set():
+                    self.log("Pairing scan: stopped early by host.")
+                    break
+                try:
+                    data = self.dev.read(REPORT_LEN + 1, timeout_ms=500)
+                    if not data:
+                        time.sleep(0.01)
+                    else:
+                        b = bytes(data[1:]) if len(data) == REPORT_LEN + 1 else bytes(data)
+                        if len(b) >= 11 and b[0] == 0x10 and b[1] == 0x00 and b[2] == 0x12:
+                            ref_bytes = bytes(b[3:11])
+                            ref_hex = "".join(f"{x:02X}" for x in ref_bytes)
+                            if (
+                                ref_hex not in gun_refs
+                                and ref_hex not in self.paired_by_ref
+                                and ref_hex not in self.ignored_refs
+                            ):
+                                self.log(f"  Saw pairing announcement, ref {ref_hex}")
+                                gun_refs[ref_hex] = ref_bytes
+                                last_new_ref_ts = time.time()
+                                if len(self.paired_by_ref) + len(gun_refs) >= expected_guns:
+                                    self.log(f"All {expected_guns} guns detected!")
+                                    break
+                except Exception:
+                    pass
+                # Quiet-period exit: once at least one NEW gun has announced,
+                # 2 s without another new announcement means all pairing guns
+                # have been seen. If no new gun has appeared yet, keep waiting
+                # the full timeout so the user has time to put a blaster in
+                # pairing mode.
+                if gun_refs and (time.time() - last_new_ref_ts) > 2.0:
+                    self.log("Pairing scan: no new announcements for 2s, proceeding.")
+                    break
+        finally:
             try:
-                data = self.dev.read(REPORT_LEN + 1, timeout_ms=500)
-                if not data:
-                    time.sleep(0.01)
-                else:
-                    b = bytes(data[1:]) if len(data) == REPORT_LEN + 1 else bytes(data)
-                    if len(b) >= 11 and b[0] == 0x10 and b[1] == 0x00 and b[2] == 0x12:
-                        ref_bytes = bytes(b[3:11])
-                        ref_hex = "".join(f"{x:02X}" for x in ref_bytes)
-                        if (
-                            ref_hex not in gun_refs
-                            and ref_hex not in self.paired_by_ref
-                            and ref_hex not in self.ignored_refs
-                        ):
-                            self.log(f"  Saw pairing announcement, ref {ref_hex}")
-                            gun_refs[ref_hex] = ref_bytes
-                            last_new_ref_ts = time.time()
-                            if len(self.paired_by_ref) + len(gun_refs) >= expected_guns:
-                                self.log(f"All {expected_guns} guns detected!")
-                                break
+                self.write_packet(bytes([0x01, 0x00, 0x13, 0x00]))
+                time.sleep(0.1)
             except Exception:
                 pass
-            # Quiet-period exit: guns in pairing mode announce every ~150 ms,
-            # so 2 s without a NEW announcement means every gun that is on has
-            # been seen. Without this the scan always burns the full timeout
-            # when fewer than `expected_guns` are present. When no guns at all
-            # are known yet, keep waiting the full timeout for the user to
-            # power one on.
-            if (gun_refs or self.paired_by_ref) and (time.time() - last_new_ref_ts) > 2.0:
-                self.log("Pairing scan: no new announcements for 2s, proceeding.")
-                break
 
         for ref_hex, ref_bytes in gun_refs.items():
             self.pair_single_gun(ref_hex, ref_bytes, progress_cb=progress_cb)
@@ -1398,10 +1447,16 @@ class RealHIDTransport:
         if verified is None:
             return False, "Write finished but the gun's profile could not be read back."
         if verified.get("name") != name.strip() or verified.get("avatar") != canonical_avatar:
+            reported_name = verified.get("name") or ""
+            if "\uffff" in reported_name:
+                return (
+                    False,
+                    "T-Blaster memory write failed (flash read back blank). Check the blaster's batteries and try saving again.",
+                )
             return (
                 False,
                 f"Write verification mismatch: gun reports "
-                f"{verified.get('name')!r} / {verified.get('avatar')!r}.",
+                f"{reported_name!r} / {verified.get('avatar')!r}.",
             )
         self.log(f"PROFILE WRITE: gun {gun_id:02x} now stores {name.strip()!r} [{canonical_avatar}]")
         return True, "verified"
