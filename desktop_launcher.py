@@ -271,6 +271,11 @@ def main(argv: list[str] | None = None) -> int:
         return rc
 
     try:
+        if sys.platform == "win32":
+            os.environ.setdefault(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--autoplay-policy=no-user-gesture-required",
+            )
         # pyrefly: ignore[missing-import]
         import webview
 

@@ -4974,7 +4974,7 @@
       }
       const vol = 0.9 * (level / 8);
       let track = trackName || (musicAudio && musicAudio.dataset.track ? musicAudio.dataset.track : (appState && appState.phase === 'PLAYING' ? 'musicingame.wav' : 'musicmenu.wav'));
-      if (!track.endsWith('.wav')) track += '.wav';
+      if (!track.endsWith('.wav') && !track.endsWith('.ogg')) track += '.wav';
       const path = `/audio/music/${track}`;
 
       if (musicAudio && musicAudio.dataset.path === path) {
@@ -5027,6 +5027,7 @@
     }
 
     // Unlock audio on first user gesture
+    window.addEventListener('pointerdown', initAudio, { once: false });
     window.addEventListener('click', initAudio, { once: false });
     window.addEventListener('keydown', initAudio, { once: false });
 
@@ -9927,6 +9928,9 @@
           const msg = JSON.parse(ev.data);
           if (msg.type === 'state') {
             renderState(msg.data);
+            if (appState && appState.assets_ready && audioEnabled && !musicAudio) {
+              startBackgroundMusic();
+            }
           } else if (msg.type === 'audio') {
             handleAudioCue(msg.cue);
           } else if (msg.type === 'impatient_toast') {

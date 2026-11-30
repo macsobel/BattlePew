@@ -732,6 +732,8 @@ class RealHIDTransport:
                 self.log(f"  FAIL: no reply starting with {expect} within {wait_ms} ms")
                 return False
             self.log(f"  IN  {matched.hex().upper()}")
+            if len(matched) >= 7 and matched[0] == 0x04 and matched[2] == 0x04:
+                self.log(f"  device {matched[1]:02x} revision: 0x{matched[3:7].hex().upper()}")
             if "capture_proxy_ref_bytes" in step:
                 a, b = step["capture_proxy_ref_bytes"]
                 self._proxy_ref = matched[a:b].hex().upper()
@@ -894,7 +896,7 @@ class RealHIDTransport:
             if "expect_prefix" in new_step and new_step["expect_prefix"]:
                 prefix = new_step["expect_prefix"]
                 if prefix.upper().startswith("0402"):
-                    new_step["expect_prefix"] = f"04{gun_id_hex}"
+                    new_step["expect_prefix"] = f"04{gun_id_hex}04"
                 elif prefix.upper().startswith("3502"):
                     new_step["expect_prefix"] = f"35{gun_id_hex}"
             pair_seq["steps"].append(new_step)
