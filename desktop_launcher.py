@@ -88,6 +88,7 @@ class DesktopApi:
     def select_installer(self) -> str | None:
         if self._window is None:
             return None
+        # pyrefly: ignore[missing-import]
         import webview
 
         dialog_type = getattr(
