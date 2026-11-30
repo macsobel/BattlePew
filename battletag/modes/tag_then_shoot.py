@@ -11,6 +11,7 @@ or the gun's 0x93 countdown.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -138,6 +139,10 @@ class TagThenShootMode(GameMode):
             # when its run ends so it stops prompting "Scan T-Base X"
             # during subsequent players' turns.
             "turn_gameover_pending": None,
+            # Timestamped events for the active run (tbase scans, tower
+            # shots, finish) — persisted into each player.run_history entry
+            # for the post-match best-run timeline chart.
+            "run_events": [],
         }
         self._refresh_race_next_gun_id(ctx)
         if first is not None:
@@ -161,9 +166,15 @@ class TagThenShootMode(GameMode):
         return None
 
     def disconnect_players(self, ctx: ArenaEngine) -> list[PlayerState]:
-        # Only rostered racers: a benched gun going silent must
-        # never prompt (it is not racing).
-        return self.race_racers(ctx)
+        # Only the active runner is polled with 0x95 during RUNNING;
+        # waiting guns and pre-run phases are not polled, so they must
+        # never trigger a disconnect banner.
+        rs = ctx.race_state
+        if not rs or rs.get("turn_phase") != "RUNNING":
+            return []
+        gid = rs.get("active_gun_id")
+        player = ctx.players.get(gid) if gid is not None else None
+        return [player] if player is not None else []
 
     def check_end_condition(self, ctx: ArenaEngine) -> bool:
         return ctx.race_state.get("turn_phase") == "DONE"
@@ -472,12 +483,17 @@ class TagThenShootMode(GameMode):
                 ctx._turn_triggered = False
                 self._enter_race_countdown(ctx, now)
         elif phase == "COUNTDOWN":
+            # On real hardware, hold the screen/audio countdown until app.py
+            # has sent 0x93 and received the gun's echo, matching standard modes.
+            if not ctx.use_simulator and not rs.get("countdown_sent", True):
+                return
+            rem_now = max(0, math.ceil(rs.get("countdown_ends_at", now) - now))
+            ctx.countdown_remaining = rem_now
+            rs["countdown_remaining"] = rem_now
             if rs.get("next_number", 0) >= 1 and now >= rs.get("next_number_at", 0.0):
                 ctx.audio.play_countdown_number(rs["next_number"])
-                ctx.countdown_remaining = rs["next_number"]
-                rs["countdown_remaining"] = rs["next_number"]
                 rs["next_number"] -= 1
-                rs["next_number_at"] = now + 1.0
+                rs["next_number_at"] = rs.get("next_number_at", now) + 1.0
             if now >= rs.get("countdown_ends_at", 0.0):
                 self._start_race_run(ctx, now)
         elif phase == "RUNNING":
@@ -499,12 +515,19 @@ class TagThenShootMode(GameMode):
         rs["turn_started_at"] = now
         rs["turn_ends_at"] = now + float(rs.get("turn_cap_s", 60))
         rs["elapsed"] = 0.0
+        rs["run_events"] = []
         ctx.countdown_remaining = 0
         rs["countdown_remaining"] = 0
         if player is not None:
             player.tags = 0
             player.tower_hits = 0
             player.miss_streak = 0
+            player.last_status_ts = now
+            player.last_seen_ts = now
+            if not ctx.use_simulator:
+                player.baseline_set = True
+                player.prev_hits_rec = 0
+                player.prev_phase_flag = 1
         if ctx.use_simulator and gid is not None:
             ctx.sim.reset_race_course(gid)
         ctx.audio.reset_match_timers()
@@ -538,6 +561,11 @@ class TagThenShootMode(GameMode):
         run start. Skip-before-start passes explicit zeros so stale
         counters from a previous run never leak into a forfeit.
         """
+        events: list[dict[str, Any]] = []
+        if points is None:
+            events = list(ctx.race_state.get("run_events") or [])
+            if completed and elapsed is not None:
+                events.append({"t": round(elapsed, 2), "kind": "finish"})
         entry: dict[str, Any] = {
             "round": int(ctx.race_state.get("round_index", 1)),
             "time": elapsed if completed else None,
@@ -545,6 +573,7 @@ class TagThenShootMode(GameMode):
             "points": (player.tags + player.tower_hits) if points is None else points,
             "tags": player.tags if tags is None else tags,
             "tower_hits": player.tower_hits if tower_hits is None else tower_hits,
+            "events": events,
         }
         player.run_history.append(entry)
         return entry
@@ -860,19 +889,15 @@ class TagThenShootMode(GameMode):
                 # never leaks into a later turn as phantom credit.
                 if not self._race_run_active(ctx, player):
                     continue
-                # Enforce scan-then-shoot order: at most one tower hit
-                # per T-Base already tagged in this run, so shooting
-                # the UbiConnect tower early or spamming it cannot
-                # cheese extra points or skip the final shot.
-                allowed = max(0, player.tags - player.tower_hits)
-                delta = min(delta, allowed)
-                if delta <= 0:
-                    continue
                 player.tower_hits += delta
                 player.score += delta
                 player.hits_landed += delta
                 player.streak += delta
                 player.best_streak = max(player.best_streak, player.streak)
+                ev_t = round(max(0.0, time.time() - ctx.race_state.get("turn_started_at", time.time())), 2)
+                ctx.race_state.setdefault("run_events", []).append(
+                    {"t": ev_t, "kind": "tower", "shot": player.tower_hits}
+                )
                 ctx.add_event(
                     "frag",
                     f"{player.display_name} shot the UbiConnect tower! (+{delta} pt)",
@@ -895,14 +920,24 @@ class TagThenShootMode(GameMode):
     def on_status_report(
         self, ctx: ArenaEngine, player: PlayerState, status: DecodedStatus, ammo_dropped: bool
     ) -> None:
-        # Status word 0 is the T-Base tag count (the gun's only SEND
-        # var); tower hits arrive separately via 0xC3. Both score
-        # +1, tracked and displayed as separate stats. The second
-        # status word is not read: the original's RoundLoop never
-        # looks at it and its meaning on real hardware is unknown.
+        # On real hardware, words = [base_index_mod_N, waiting_for_scan]:
+        #   - waiting_for_scan (phase_flag) flips 1 -> 0 when a T-Base is scanned.
+        #   - After the UbiConnect 0xC3 hit + downlink increment, phase_flag
+        #     flips 0 -> 1 and base_index advances (wrapping back to 0 after the
+        #     last base).
+        # In the simulator, phase_flag stays 1 and hits_received increments on
+        # each T-Base scan. Handle both without double-counting.
         curr_tags = status.hits_received or 0
-        if curr_tags > player.prev_hits_rec:
+        curr_phase = status.phase_flag if status.phase_flag is not None else 1
+        delta = 0
+        if player.prev_phase_flag == 1 and curr_phase == 0:
+            # Real hardware: T-Base just scanned (waiting_for_scan 1 -> 0).
+            delta = 1
+        elif ctx.use_simulator and curr_tags > player.prev_hits_rec:
+            # Simulator: hits_received incremented on T-Base scan.
             delta = curr_tags - player.prev_hits_rec
+
+        if delta > 0:
             # Only the active runner scores during a timed turn;
             # the baseline below still advances for every gun, so
             # a stray scan during someone else's turn never counts
@@ -912,6 +947,10 @@ class TagThenShootMode(GameMode):
                 player.score += delta
                 bases = max(1, int(ctx.settings.get("numberOfBase", 4)))
                 base_num = ((player.tags - 1) % bases) + 1
+                ev_t = round(max(0.0, time.time() - ctx.race_state.get("turn_started_at", time.time())), 2)
+                ctx.race_state.setdefault("run_events", []).append(
+                    {"t": ev_t, "kind": "tbase", "base": base_num}
+                )
                 if delta == 1:
                     text = f"{player.display_name} tagged T-Base {base_num}! (+1 pt)"
                 else:
@@ -950,7 +989,7 @@ class TagThenShootMode(GameMode):
                 if player.tags >= bases and player.tower_hits >= bases:
                     self._complete_race_turn(ctx, completed=True)
         player.prev_hits_rec = curr_tags
-        player.prev_phase_flag = status.phase_flag if status.phase_flag is not None else 1
+        player.prev_phase_flag = curr_phase
 
 
 MODE_CLASS = TagThenShootMode

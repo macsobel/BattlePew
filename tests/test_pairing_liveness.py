@@ -237,6 +237,8 @@ def test_disconnect_prompt_duel_immediate_on_silence() -> None:
 
 def test_disconnect_prompt_tag_then_shoot_immediate_on_silence() -> None:
     eng = _playing_engine("TagThenShoot", {2: 0.2, 3: 4.0})
+    eng.race_state["turn_phase"] = "RUNNING"
+    eng.race_state["active_gun_id"] = 3
     prompt = eng.get_disconnect_prompt(now=time.time())
     assert prompt is not None and prompt["reason"] == "mode_critical"
 

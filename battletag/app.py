@@ -899,12 +899,12 @@ async def api_return_to_lobby() -> JSONResponse:
     _bot_demo_enabled = False
     if _match_task and not _match_task.done():
         _match_task.cancel()
-    was_game_over = engine.phase == "GAME_OVER"
+    was_in_match = engine.phase in ("GAME_OVER", "PLAYING", "COUNTDOWN", "WAIT_TRIGGER")
     engine.phase = "LOBBY"
     # Guns sit in their end-of-round state (winner/loser LED blink) until told
     # otherwise: release them, and force a fresh code upload at the next launch
     # since the guns are no longer in the state that upload left them in.
-    if was_game_over and not engine.use_simulator and engine.hw and engine.hardware_write_confirmed and engine.players:
+    if was_in_match and not engine.use_simulator and engine.hw and engine.hardware_write_confirmed and engine.players:
         try:
             await asyncio.to_thread(engine.hw.send_gameover_clear, sorted(engine.players.keys()))
         except Exception as exc:
@@ -1369,6 +1369,11 @@ async def _execute_bytecode_upload_inner() -> bool:
             await broadcast_state()
             return False
 
+        # Release any gun still blinking its previous match's winner/loser LED
+        # before flashing the new mode bytecode.
+        if hasattr(engine.hw, "send_gameover_clear"):
+            await asyncio.to_thread(engine.hw.send_gameover_clear, gids)
+
         loop = asyncio.get_running_loop()
         progress_tasks: set[asyncio.Task[None]] = set()
 
@@ -1516,14 +1521,14 @@ async def _run_match_lifecycle() -> None:
             poll_tick = 0
             while engine.phase == "WAIT_TRIGGER" and not engine._manual_launch_triggered:
                 if not engine.use_simulator and engine.hw:
-                    if poll_tick % 20 == 0:
+                    if poll_tick % 80 == 0:
                         await asyncio.to_thread(engine.hw.send_manual_launch_prompt, p1.gun_id)
                     triggered = await asyncio.to_thread(engine.hw.poll_manual_trigger, p1.gun_id)
                     if triggered:
                         engine._manual_launch_triggered = True
                         break
                 poll_tick += 1
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.05)
             if engine.phase != "WAIT_TRIGGER":
                 return
             cd_secs = max(1, cd_secs // 2)
@@ -1542,16 +1547,18 @@ async def _run_match_lifecycle() -> None:
                     await broadcast_state()
                     return
 
-            for rem in range(cd_secs, 0, -1):
+            # Anchor every 1.0 s tick to the exact moment 0x93 echoed so
+            # the screen countdown stays in lockstep with the T-Blasters.
+            cd_t0 = time.monotonic()
+            for step, rem in enumerate(range(cd_secs, 0, -1), start=1):
                 engine.countdown_remaining = rem
                 engine.audio.play_countdown_number(rem)
                 await broadcast_state()
                 if not engine.use_simulator and engine.hw and rem == 5:
                     await asyncio.to_thread(engine.hw.send_ping)
-                await asyncio.sleep(1.0)
-
-            if not engine.use_simulator and engine.hw:
-                await asyncio.to_thread(engine.hw.drain_stale_echoes, 0.4)
+                sleep_for = (cd_t0 + step) - time.monotonic()
+                if sleep_for > 0:
+                    await asyncio.sleep(sleep_for)
 
         # Phase 3: Active Match
         engine.phase = "PLAYING"
@@ -1583,23 +1590,27 @@ async def _run_match_lifecycle() -> None:
                 if pending_go:
                     rs["turn_gameover_pending"] = None
                     if not engine.use_simulator and engine.hw and engine.hardware_write_confirmed:
-                        await asyncio.to_thread(engine.hw.send_game_over, pending_go, engine.mode_name)
+                        # Use 0x94 colour=0 (clear) so the gun stops prompting
+                        # without lighting up victory/defeat LEDs mid-match;
+                        # final win/loss LEDs are sent by _finish_match() once
+                        # all rounds are complete.
+                        await asyncio.to_thread(engine.hw.send_gameover_clear, list(pending_go.keys()))
                 if not engine.use_simulator and engine.hw:
                     race_prompt_tick += 1
                     if rs.get("turn_phase") == "WAIT_TRIGGER" and rs.get("active_gun_id") is not None:
                         gid = rs["active_gun_id"]
-                        if race_prompt_tick % 100 == 0:
+                        if race_prompt_tick % 80 == 1:
                             await asyncio.to_thread(engine.hw.send_manual_launch_prompt, gid)
-                        if race_prompt_tick % 5 == 0:
-                            pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
-                            if not pulled:
-                                rs["trigger_armed"] = True
-                            elif rs.get("trigger_armed", True):
-                                engine._turn_triggered = True
+                        pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
+                        if not pulled:
+                            rs["trigger_armed"] = True
+                        elif rs.get("trigger_armed", True):
+                            engine._turn_triggered = True
                     elif rs.get("turn_phase") == "COUNTDOWN" and not rs.get("countdown_sent", True):
                         rs["countdown_sent"] = True
                         gid = rs.get("active_gun_id")
-                        ok = await _send_race_countdown(gid, int(rs.get("countdown_seconds", 5)))
+                        cd_s = int(rs.get("countdown_seconds", 5))
+                        ok = await _send_race_countdown(gid, cd_s)
                         if not ok:
                             # Never abort a race mid-match for a failed
                             # countdown echo: retry once (done above),
@@ -1610,7 +1621,11 @@ async def _run_match_lifecycle() -> None:
                                 kind="countdown_echo_failed",
                             )
                         else:
-                            await asyncio.to_thread(engine.hw.drain_stale_echoes, 0.4)
+                            # Anchor the screen countdown to the exact moment
+                            # 0x93 echoed back from the T-Blaster.
+                            echo_now = time.time()
+                            rs["countdown_ends_at"] = echo_now + cd_s
+                            rs["next_number_at"] = echo_now
             elif engine.mode_name == "OldFashionDuel" and engine.duel_state.get("is_tournament"):
                 ds = engine.duel_state
                 pending_go = ds.get("pairing_gameover_pending")
@@ -1622,21 +1637,20 @@ async def _run_match_lifecycle() -> None:
                     active_pair = [g for g in (ds.get("active_pair") or []) if g in engine.players]
                     duel_prompt_tick += 1
                     if ds.get("subphase") == "WAIT_TRIGGER" and active_pair:
-                        if duel_prompt_tick % 100 == 0:
-                            prompt_gid = active_pair[(duel_prompt_tick // 100) % len(active_pair)]
+                        if duel_prompt_tick % 80 == 1:
+                            prompt_gid = active_pair[(duel_prompt_tick // 80) % len(active_pair)]
                             await asyncio.to_thread(engine.hw.send_manual_launch_prompt, prompt_gid)
-                        if duel_prompt_tick % 5 == 0:
-                            armed = ds.setdefault("trigger_armed", {})
-                            if not isinstance(armed, dict):
-                                armed = {}
-                                ds["trigger_armed"] = armed
-                            for gid in active_pair:
-                                pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
-                                if not pulled:
-                                    armed[gid] = True
-                                elif armed.get(gid, False):
-                                    engine._duel_round_triggered = True
-                                    break
+                        armed = ds.setdefault("trigger_armed", {})
+                        if not isinstance(armed, dict):
+                            armed = {}
+                            ds["trigger_armed"] = armed
+                        for gid in active_pair:
+                            pulled = await asyncio.to_thread(engine.hw.poll_manual_trigger, gid)
+                            if not pulled:
+                                armed[gid] = True
+                            elif armed.get(gid, False):
+                                engine._duel_round_triggered = True
+                                break
                     elif ds.get("subphase") == "COUNTDOWN" and not ds.get("countdown_sent", True) and active_pair:
                         ds["countdown_sent"] = True
                         cd_pair = int(ds.get("countdown_seconds", 5))
@@ -1685,7 +1699,19 @@ async def _run_match_lifecycle() -> None:
 
             if not engine.use_simulator and engine.hw:
                 engine.ingest_ubiconnect_hits(engine.hw.ubiconnect_hits)
-                await asyncio.to_thread(engine.hw.send_ping)
+                skip_ping = (
+                    (
+                        engine.mode_name == "TagThenShoot"
+                        and engine.race_state.get("turn_phase") in ("WAIT_TRIGGER", "COUNTDOWN")
+                    )
+                    or (
+                        engine.mode_name == "OldFashionDuel"
+                        and engine.duel_state.get("is_tournament")
+                        and engine.duel_state.get("subphase") in ("WAIT_TRIGGER", "COUNTDOWN")
+                    )
+                )
+                if not skip_ping:
+                    await asyncio.to_thread(engine.hw.send_ping)
             elif engine.use_simulator:
                 # The simulator reports tower hits through the same
                 # channel as the hardware 0xC3 path.

@@ -1577,7 +1577,11 @@ class RealHIDTransport:
         self._require_write_permission()
         for gid in gun_ids:
             self.log(f"GAME-OVER CLEAR: gun {gid:02x}")
-            self.send_and_expect(build_gameover_clear_packet(gid), expect_prefix=None, wait_ms=100)
+            self.send_and_expect(build_gameover_clear_packet(gid), expect_prefix=None, wait_ms=80)
+        # Toggle 0x86 unlock -> lock so guns that latch their end-of-round
+        # winner/loser LED blink immediately return to idle state.
+        self.send_and_expect(bytes([0x01, 0xFF, 0x86, 0x00]), expect_prefix=None, wait_ms=80)
+        self.send_and_expect(bytes([0x01, 0xFF, 0x86, 0x01]), expect_prefix=None, wait_ms=80)
 
     @_serialized
     def send_game_over(self, outcomes: dict[int, bool], mode_name: str = "FreeFrag") -> None:

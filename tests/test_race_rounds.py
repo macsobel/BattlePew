@@ -410,13 +410,18 @@ def test_disconnect_prompt_ignores_benched_guns() -> None:
     for gid in (2, 3):
         eng.players[gid].last_status_ts = now
     eng.players[4].last_status_ts = now - 60  # benched + silent
+    eng.race_state["turn_phase"] = "RUNNING"
+    eng.race_state["active_gun_id"] = 2
     assert eng.get_disconnect_prompt(now) is None
-    # A silent RACER still prompts, counting racers only.
+    # A silent waiting racer does NOT prompt (not polled during another's run).
     eng.players[3].last_status_ts = now - 60
+    assert eng.get_disconnect_prompt(now) is None
+    # A silent ACTIVE runner still prompts.
+    eng.race_state["active_gun_id"] = 3
     prompt = eng.get_disconnect_prompt(now)
     assert prompt is not None
     assert prompt["silent_gun_nums"] == [2]
-    assert prompt["total_count"] == 2
+    assert prompt["total_count"] == 1
 
 
 # -------------------------------------------------------------- auto/manual
@@ -589,7 +594,7 @@ def test_skip_run_in_wait_records_zero_dnf_and_advances() -> None:
     p = eng.players[2]
     assert len(p.run_history) == 1
     assert p.run_history[0] == {
-        "round": 1, "time": None, "completed": False, "points": 0, "tags": 0, "tower_hits": 0,
+        "round": 1, "time": None, "completed": False, "points": 0, "tags": 0, "tower_hits": 0, "events": [],
     }
     assert eng.race_state["turn_phase"] == "PLAYER_INTRO"
     assert eng.race_state["active_gun_id"] == 3
