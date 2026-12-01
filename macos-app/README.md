@@ -284,7 +284,7 @@ report back before this is called working:
 macos-app/
   README.md                  This file.
   build_macos_app.sh         The build (single source of truth).
-  requirements-app.txt       Runtime deps, pinned (subset of repo requirements).
+  ../requirements-app.txt    Shared runtime deps, pinned (subset of repo requirements).
   .gitignore                 Build outputs / caches (never committed).
   Sources/BattleTag/
     main.swift               Entry point (@main, no storyboard/XIB).

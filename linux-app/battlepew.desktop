@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BattlePew
+Comment=Arena Master Control Center for Battle Tag
+Exec=BattlePew
+Icon=battlepew
+Categories=Game;
+Terminal=false

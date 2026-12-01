@@ -205,7 +205,7 @@ if ! "$PYTHON_BIN" -m pip --version >/dev/null 2>&1; then
 fi
 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1 \
     "$PYTHON_BIN" -m pip install --prefer-binary --no-warn-script-location \
-    --target "$DEPS_DIR" -r "$APP_PROJECT_DIR/requirements-app.txt" \
+    --target "$DEPS_DIR" -r "$REPO_ROOT/requirements-app.txt" \
     || fail "pip install failed. If hidapi has no wheel for this Python, see README.md troubleshooting (Python pin)."
 find "$DEPS_DIR" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 

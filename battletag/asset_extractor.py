@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pathlib
 import shutil
 import struct
@@ -172,6 +173,14 @@ def extract_assets_from_installer(
             run_kwargs: dict[str, object] = {"capture_output": True, "text": True}
             if sys.platform == "win32":
                 run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            elif sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+                env = os.environ.copy()
+                orig = env.get("LD_LIBRARY_PATH_ORIG")
+                if orig is not None:
+                    env["LD_LIBRARY_PATH"] = orig
+                else:
+                    env.pop("LD_LIBRARY_PATH", None)
+                run_kwargs["env"] = env
             res = subprocess.run(
                 [ffmpeg, "-y", "-i", str(ogg_path), str(wav_path)],
                 **run_kwargs,

@@ -550,8 +550,10 @@ class RealHIDTransport:
         hint = ""
         if sys.platform.startswith("linux"):
             hint = (
-                " On Linux, grant USB HID access with a udev rule: "
-                'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666"'
+                " On Linux, grant USB HID access with udev rules (e.g. run linux-app/install-udev-rules.sh "
+                "or add to /etc/udev/rules.d/99-ubiconnect.rules): "
+                'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666", TAG+="uaccess" '
+                "then reload udev and unplug/replug the dongle."
             )
         raise RuntimeError(
             f"Found UbiConnect (VID=0x{VID:04X} PID=0x{PID:04X}) but could not open HID interface: "

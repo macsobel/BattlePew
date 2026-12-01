@@ -6,7 +6,9 @@ import json
 import multiprocessing
 import os
 import pathlib
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +18,44 @@ import urllib.request
 import webbrowser
 
 import uvicorn
+
+
+def _host_subprocess_env() -> dict[str, str]:
+    """Return an environment safe for spawning host binaries from a frozen Linux AppImage.
+
+    PyInstaller sets LD_LIBRARY_PATH to its bundled directory (saving the original in
+    LD_LIBRARY_PATH_ORIG). Inheriting that path into host tools like /bin/sh or xdg-open
+    causes symbol lookup errors (e.g. libreadline mismatch on SteamOS/Arch).
+    """
+    env = os.environ.copy()
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        orig = env.get("LD_LIBRARY_PATH_ORIG")
+        if orig is not None:
+            env["LD_LIBRARY_PATH"] = orig
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def _open_url_in_browser(url: str) -> bool:
+    """Open a URL in the user's browser without leaking PyInstaller's LD_LIBRARY_PATH."""
+    if sys.platform.startswith("linux"):
+        xdg_open = shutil.which("xdg-open")
+        if xdg_open:
+            try:
+                subprocess.Popen(
+                    [xdg_open, str(url)],
+                    env=_host_subprocess_env(),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True
+            except Exception:
+                pass
+    try:
+        return bool(webbrowser.open(str(url), new=2))
+    except Exception:
+        return False
 
 
 def _window_prefs_path() -> pathlib.Path:
@@ -83,7 +123,7 @@ class DesktopApi:
             return False
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return False
-        return bool(webbrowser.open(str(url), new=2))
+        return _open_url_in_browser(str(url))
 
     def select_installer(self) -> str | None:
         if self._window is None:
@@ -276,6 +316,14 @@ def main(argv: list[str] | None = None) -> int:
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 "--autoplay-policy=no-user-gesture-required",
             )
+        elif sys.platform.startswith("linux"):
+            os.environ.setdefault("QT_API", "pyside6")
+            os.environ.setdefault(
+                "QTWEBENGINE_CHROMIUM_FLAGS",
+                "--autoplay-policy=no-user-gesture-required",
+            )
+            if getattr(sys, "frozen", False):
+                os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
         # pyrefly: ignore[missing-import]
         import webview
 
@@ -300,8 +348,12 @@ def main(argv: list[str] | None = None) -> int:
 
         win.events.loaded += _on_loaded
         webview.start()
-    except Exception:
-        webbrowser.open(base_url)
+    except Exception as exc:
+        print(
+            f"Native window unavailable ({exc}); opening BattlePew in your browser at {base_url}",
+            file=sys.stderr,
+        )
+        _open_url_in_browser(base_url)
         try:
             while server_thread.is_alive():
                 time.sleep(0.5)

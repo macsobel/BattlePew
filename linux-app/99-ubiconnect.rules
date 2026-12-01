@@ -1,0 +1,4 @@
+# BattlePew udev rules for Thrustmaster / Ubisoft UbiConnect USB dongle (VID=044f, PID=b365)
+# Grants non-root access on Ubuntu, SteamOS, and other systemd-based Linux distributions.
+SUBSYSTEM=="usb", ATTR{idVendor}=="044f", ATTR{idProduct}=="b365", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666", TAG+="uaccess"

@@ -1,0 +1,11 @@
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+
+# Use the bundled PySide6 / QtWebEngine backend inside the AppImage.
+export QT_API="${QT_API:-pyside6}"
+
+# QtWebEngine's Chromium sandbox often fails inside unprivileged AppImage mounts
+# (e.g. SteamOS / Ubuntu 24.04 AppArmor userns restrictions).
+export QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}"
+
+exec "$HERE/usr/lib/battlepew/BattlePew" "$@"
