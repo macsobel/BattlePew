@@ -85,8 +85,8 @@ Get the latest version for your computer from the [**Releases**](https://github.
 | Your computer | Download | Need help opening it? |
 | :-- | :-- | :-- |
 | 🍎 **Mac** (Apple Silicon, macOS 13 or newer) | `BattlePew-macOS-*.zip` | [Mac tips](#-mac) |
-| 🪟 **Windows** (64-bit) | `BattlePew-Windows-*.zip` | [Windows tips](#-windows) |
-| 🐧 **Linux** (64-bit) | `BattlePew-Linux-*.tar.gz` | [Linux tips](#-linux) |
+| 🪟 **Windows** (64-bit) | `BattlePew-Windows-*.exe` | [Windows tips](#-windows) |
+| 🐧 **Linux** (64-bit, Ubuntu / SteamOS) | `BattlePew-Linux-*.AppImage` | [Linux tips](#-linux-ubuntu-steamos-etc) |
 
 ### First time opening BattlePew
 
@@ -118,6 +118,7 @@ You can also avoid the warning by right-clicking the downloaded `.zip`, choosing
    chmod +x BattlePew-Linux-*.AppImage
    ./BattlePew-Linux-*.AppImage
    ```
+   *(Optional)* To install BattlePew into your Application Menu (`~/.local/bin` and `~/.local/share/applications` — survives SteamOS updates), run `./linux-app/install-desktop.sh /path/to/BattlePew-Linux-*.AppImage` from a repo checkout. On Steam Deck, you can then right-click **BattlePew** in the Application Menu and choose **Add to Steam**.
 2. If BattlePew can't see your USB base station, your account needs USB HID permission. Run this once (or run `./linux-app/install-udev-rules.sh` from a repo checkout), then **unplug and re-plug** the base station:
    ```bash
    sudo tee /etc/udev/rules.d/99-ubiconnect.rules <<'EOF'
