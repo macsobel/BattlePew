@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="/static/assets/textures/Ui/Loading_Logo.png" />
+  <link rel="icon" type="image/png" href="/static/icon.png" />
   <title>BattlePew — Arena Master</title>
   <style>
     @font-face {
@@ -4261,6 +4261,14 @@
   </style>
 </head>
 <body>
+  <div id="linuxUsbPermBanner" style="display:none; position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; background:rgba(30,20,14,0.96); border:1px solid #f59e0b; border-radius:10px; padding:12px 16px; color:#fef3c7; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:680px; width:calc(100% - 32px); font-size:13px; align-items:center; gap:12px;">
+    <div style="flex:1; line-height:1.4;">
+      <strong style="color:#fbbf24;">USB Base Station Permission Needed (Linux)</strong><br />
+      UbiConnect was detected, but Linux blocked HID access. Run the udev rule command in a terminal, then unplug &amp; replug the dongle.
+    </div>
+    <button id="copyLinuxUdevBtn" type="button" style="background:#f59e0b; color:#111; border:none; border-radius:6px; padding:7px 12px; font-weight:700; cursor:pointer; white-space:nowrap;">Copy Command</button>
+    <button id="dismissLinuxUdevBtn" type="button" style="background:transparent; color:#fde68a; border:1px solid rgba(253,230,138,0.35); border-radius:6px; padding:7px 10px; cursor:pointer;">Dismiss</button>
+  </div>
   <div id="impatientToast" class="impatient-toast" aria-live="polite" aria-hidden="true">
     <img id="impatientToastAvatar" src="" alt="" />
     <div class="impatient-toast-text">
@@ -5819,6 +5827,7 @@
       renderSimulatorView(state);
       renderSettingsView(state);
       renderUpdateStatus(state.update_status, state.app_version);
+      renderLinuxUsbBanner(state);
       syncEditorStatus(state);
 
       // Pairing feedback: flash the new roster cards and play the sound.
@@ -5830,6 +5839,43 @@
         playAudioFile('/audio/ui/GunDetect.wav', 0.9);
       }
     }
+
+    let linuxUsbBannerDismissed = false;
+    const LINUX_UDEV_CMD = `sudo tee /etc/udev/rules.d/99-ubiconnect.rules <<'EOF'
+SUBSYSTEM=="usb", ATTR{idVendor}=="044f", ATTR{idProduct}=="b365", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666", TAG+="uaccess"
+EOF
+sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=hidraw --subsystem-match=usb`;
+
+    function renderLinuxUsbBanner(state) {
+      const banner = document.getElementById('linuxUsbPermBanner');
+      if (!banner) return;
+      const show = Boolean(state && state.linux_usb_permission_error) && !linuxUsbBannerDismissed;
+      banner.style.display = show ? 'flex' : 'none';
+    }
+
+    (() => {
+      const copyBtn = document.getElementById('copyLinuxUdevBtn');
+      const dismissBtn = document.getElementById('dismissLinuxUdevBtn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(LINUX_UDEV_CMD);
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => { copyBtn.textContent = 'Copy Command'; }, 2000);
+          } catch (_) {
+            window.prompt('Copy and run this command in a terminal:', LINUX_UDEV_CMD);
+          }
+        });
+      }
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+          linuxUsbBannerDismissed = true;
+          const banner = document.getElementById('linuxUsbPermBanner');
+          if (banner) banner.style.display = 'none';
+        });
+      }
+    })();
 
     /* -------------------------------------------------------------------------
        LOBBY VIEW RENDERING

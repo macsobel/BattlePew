@@ -347,7 +347,13 @@ def main(argv: list[str] | None = None) -> int:
                 pass
 
         win.events.loaded += _on_loaded
-        webview.start()
+        start_kwargs: dict[str, object] = {}
+        if sys.platform.startswith("linux"):
+            base_dir = pathlib.Path(getattr(sys, "_MEIPASS", pathlib.Path(__file__).resolve().parent))
+            icon_path = base_dir / "battletag" / "static" / "icon.png"
+            if icon_path.is_file():
+                start_kwargs["icon"] = str(icon_path)
+        webview.start(**start_kwargs)
     except Exception as exc:
         print(
             f"Native window unavailable ({exc}); opening BattlePew in your browser at {base_url}",

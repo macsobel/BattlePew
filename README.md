@@ -111,21 +111,20 @@ If you see **"Windows protected your PC"**, click **More info**, then **Run anyw
 
 You can also avoid the warning by right-clicking the downloaded `.zip`, choosing **Properties**, ticking **Unblock**, and clicking **OK** *before* you extract it. Then open `BattlePew.exe`.
 
-#### 🐧 Linux
+#### 🐧 Linux (Ubuntu, SteamOS, etc.)
 
-1. Extract the download and start the app:
+1. Make the AppImage executable and run it:
    ```bash
-   tar -xzf BattlePew-Linux-*.tar.gz
-   chmod +x BattlePew/BattlePew
-   ./BattlePew/BattlePew
+   chmod +x BattlePew-Linux-*.AppImage
+   ./BattlePew-Linux-*.AppImage
    ```
-2. If BattlePew can't see your USB base station, your account probably needs permission to use it. Run this once, then unplug and re-plug the base station:
+2. If BattlePew can't see your USB base station, your account needs USB HID permission. Run this once (or run `./linux-app/install-udev-rules.sh` from a repo checkout), then **unplug and re-plug** the base station:
    ```bash
    sudo tee /etc/udev/rules.d/99-ubiconnect.rules <<'EOF'
-   SUBSYSTEM=="usb", ATTR{idVendor}=="044f", ATTR{idProduct}=="b365", MODE="0666"
-   KERNEL=="hidraw*", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666"
+   SUBSYSTEM=="usb", ATTR{idVendor}=="044f", ATTR{idProduct}=="b365", MODE="0666", TAG+="uaccess"
+   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b365", MODE="0666", TAG+="uaccess"
    EOF
-   sudo udevadm control --reload-rules && sudo udevadm trigger
+   sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=hidraw --subsystem-match=usb
    ```
 
 ---

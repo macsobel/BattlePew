@@ -189,9 +189,14 @@ def get_base_url(request: Request | None = None) -> str:
     return f"http://{lan_ip}:{port}"
 
 
+_linux_usb_permission_error: str | None = None
+
+
 def _build_state_snapshot(request: Request | None = None) -> dict[str, Any]:
     snap = engine.get_snapshot(base_url=get_base_url(request))
     snap["update_status"] = update_checker.to_dict()
+    hw_open = engine.hw is not None and getattr(engine.hw, "dev", None) is not None
+    snap["linux_usb_permission_error"] = bool(_linux_usb_permission_error) and not hw_open
     return snap
 
 
@@ -1223,12 +1228,17 @@ async def _startup_update_check() -> None:
 
 @app.on_event("startup")
 async def on_startup() -> None:
+    global _linux_usb_permission_error
     if engine.hardware_write_confirmed and not engine.use_simulator:
         try:
             engine.hw = _new_hardware_transport()
             await asyncio.to_thread(engine.hw.open)
             await asyncio.to_thread(engine.hw.ensure_initialized)
+            _linux_usb_permission_error = None
         except Exception as exc:
+            msg = str(exc)
+            if sys.platform.startswith("linux") and ("could not open HID interface" in msg or "udev" in msg):
+                _linux_usb_permission_error = msg
             print(f"Hardware init note: {exc}")
     asyncio.create_task(_lobby_auto_pairing_loop())
     asyncio.create_task(_profile_write_worker())
