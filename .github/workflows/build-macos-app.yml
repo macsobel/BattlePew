@@ -62,3 +62,91 @@ jobs:
         with:
           files: dist/BattlePew-macOS-*.zip
           generate_release_notes: true
+
+  appcast:
+    name: Generate and publish Sparkle appcast
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      # Full history: this job commits the appcast back to main, and a
+      # shallow checkout cannot always push.
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download the release's macOS zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p updates
+          gh release download "${{ github.ref_name }}" \
+            --pattern 'BattlePew-macOS-*.zip' --dir updates
+          ls -la updates
+
+      - name: Fetch Sparkle tools (pinned, checksum-verified)
+        run: |
+          SPARKLE_VERSION=2.11.1
+          SPARKLE_FILE="Sparkle-${SPARKLE_VERSION}.tar.xz"
+          curl -fsSL -o "/tmp/$SPARKLE_FILE" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/${SPARKLE_FILE}"
+          echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  /tmp/$SPARKLE_FILE" | shasum -a 256 -c -
+          mkdir -p /tmp/sparkle-tools
+          tar -xJf "/tmp/$SPARKLE_FILE" -C /tmp/sparkle-tools
+
+      # Key-match gate: derive the public key from the private-key secret
+      # and refuse to publish an appcast if it does not match the
+      # SUPublicEDKey baked into the app. A mismatched secret would
+      # otherwise produce a feed every installed copy rejects.
+      - name: Key-match gate (secret vs Info.plist SUPublicEDKey)
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          python3 -m venv /tmp/keygate-venv
+          /tmp/keygate-venv/bin/pip install --quiet cryptography
+          /tmp/keygate-venv/bin/python - <<'PYEOF'
+          import base64, os, plistlib, sys
+          seed = base64.b64decode(os.environ["SPARKLE_ED_PRIVATE_KEY"].strip())
+          if len(seed) != 32:
+              sys.exit("SPARKLE_ED_PRIVATE_KEY decodes to %d bytes; expected the 32-byte ed25519 seed" % len(seed))
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+          derived = base64.b64encode(
+              Ed25519PrivateKey.from_private_bytes(seed)
+              .public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+          with open("macos-app/Resources/Info.plist", "rb") as f:
+              embedded = plistlib.load(f)["SUPublicEDKey"]
+          if derived != embedded:
+              sys.exit("KEY MISMATCH: SPARKLE_ED_PRIVATE_KEY does not match SUPublicEDKey in macos-app/Resources/Info.plist; refusing to generate an appcast.")
+          print("Key-match gate passed: secret matches SUPublicEDKey.")
+          PYEOF
+
+      - name: Generate signed appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$KEY_FILE"
+          mkdir -p appcast
+          /tmp/sparkle-tools/bin/generate_appcast \
+            --ed-key-file "$KEY_FILE" \
+            --download-url-prefix "https://github.com/macsobel/BattlePew/releases/download/${{ github.ref_name }}/" \
+            -o appcast/appcast.xml \
+            updates
+
+      - name: Commit appcast to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add appcast/appcast.xml
+          if git diff --cached --quiet; then
+            echo "Appcast unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "Update Sparkle appcast for ${{ github.ref_name }}"
+          git push origin HEAD:main
