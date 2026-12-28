@@ -351,7 +351,7 @@ log "Compiling Swift shell (swiftc, macOS $MACOS_DEPLOYMENT_TARGET+)…"
 export MACOSX_DEPLOYMENT_TARGET
 swiftc -O -parse-as-library -o "$CONTENTS/MacOS/BattleTag" \
     -F "$SPARKLE_EXTRACT_DIR" -framework Sparkle \
-    -Wl,-rpath,@executable_path/../Frameworks \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     "$APP_PROJECT_DIR"/Sources/BattleTag/*.swift \
     || fail "swiftc failed."
 file "$CONTENTS/MacOS/BattleTag" | grep -q "arm64" || fail "Built executable is not arm64."
