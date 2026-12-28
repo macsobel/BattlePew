@@ -208,7 +208,7 @@ fi
 
 SPARKLE_TARBALL="$CACHE_DIR/$SPARKLE_FILE"
 if [ ! -f "$SPARKLE_TARBALL" ]; then
-    log "Downloading Sparkle $SPARKLE_VERSION…"
+    log "Downloading Sparkle ${SPARKLE_VERSION}…"
     curl -fsSL -o "$SPARKLE_TARBALL.tmp" "$SPARKLE_URL" || fail "Download failed: $SPARKLE_URL"
     mv "$SPARKLE_TARBALL.tmp" "$SPARKLE_TARBALL"
 else
