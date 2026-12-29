@@ -9189,6 +9189,17 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsy
             ? `Download v${info.latest_version} (${platformName})`
             : `Download v${info.latest_version}`;
           dlLink.style.display = '';
+          if (isNativeMacApp()) {
+            // In the native macOS app the update installs in place via
+            // Sparkle, not as a browser download, so the action routes
+            // to the native updater instead of following the link.
+            dlLink.textContent = `Install v${info.latest_version}`;
+            dlLink.onclick = function (ev) {
+              if (ev) ev.preventDefault();
+              window.webkit.messageHandlers.battlepew.postMessage({ action: 'checkForUpdates' });
+              return false;
+            };
+          }
         } else {
           dlLink.style.display = 'none';
         }
@@ -9224,6 +9235,14 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsy
     }
 
     async function checkForUpdates(manual = false) {
+      // In the native macOS app, a manual check also hands off to Sparkle,
+      // which presents the real update flow (or its up-to-date dialog).
+      // The server check below still runs so this card stays current.
+      // Other platforms, and the plain-browser UI, keep the GitHub
+      // Releases check and manual download exactly as before.
+      if (manual && isNativeMacApp()) {
+        window.webkit.messageHandlers.battlepew.postMessage({ action: 'checkForUpdates' });
+      }
       if (updateCheckInFlight) return;
       updateCheckInFlight = true;
       renderUpdateStatus(latestUpdateStatus, appState && appState.app_version);

@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 import UniformTypeIdentifiers
 import WebKit
 
@@ -32,6 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var errorTitleLabel: NSTextField!
     private var errorDetailField: NSTextField!
     private var errorRelaunchButton: NSButton!
+
+    /// Sparkle auto-updater. The feed URL and EdDSA public key live in
+    /// Info.plist (SUFeedURL / SUPublicEDKey); starting it here turns on
+    /// Sparkle's automatic background checks for the life of the process.
+    /// The "Check for Updates…" menu item targets this controller.
+    private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     private var serverManager: ServerManager!
     private var allowHardware = false
@@ -376,6 +383,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             quitApp()
         case "toggleFullscreen":
             window.toggleFullScreen(nil)
+        case "checkForUpdates":
+            // The settings page's Check for Updates button (and its
+            // update-available action) route here in the native app, so
+            // Sparkle runs the check and presents its own update UI
+            // instead of the page sending the user to a manual download.
+            updaterController.checkForUpdates(nil)
         case "selectInstaller":
             presentInstallerOpenPanel()
         case "openExternal":
@@ -510,6 +523,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         appMenu.addItem(NSMenuItem(title: "About BattlePew",
                                    action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                                    keyEquivalent: ""))
+        let checkForUpdatesItem = NSMenuItem(title: "Check for Updates…",
+                                             action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                                             keyEquivalent: "")
+        checkForUpdatesItem.target = updaterController
+        appMenu.addItem(checkForUpdatesItem)
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Hide BattlePew",
                                    action: #selector(NSApplication.hide(_:)),

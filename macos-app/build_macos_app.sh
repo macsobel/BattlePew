@@ -8,6 +8,7 @@
 #
 # What it builds (see Docs/DESIGN_DECISIONS.md for why):
 #   Swift AppKit + WKWebView shell (compiled with swiftc, no Xcode project)
+#   + Sparkle.framework (pinned below) embedded for auto-updates
 #   + embedded python-build-standalone CPython
 #   + pip-installed runtime deps (requirements-app.txt) in server/.deps
 #   + the battletag server tree, copied verbatim (no freezing)
@@ -38,6 +39,8 @@
 #
 # Environment overrides (advanced):
 #   PBS_URL / PBS_SHA256   Pin a different python-build-standalone asset.
+#   SPARKLE_URL / SPARKLE_SHA256
+#                          Pin a different Sparkle distribution asset.
 #                          The checksum default below is secondhand (see
 #                          the pin block) and MUST be re-verified against
 #                          the release page before a trusted build; the
@@ -66,6 +69,21 @@ PBS_SHA256_DEFAULT="dbadb0ffe46f8bace50daaf8a0c5fc6903c003690776da9eb5269e33c856
 
 PBS_URL="${PBS_URL:-$PBS_URL_DEFAULT}"
 PBS_SHA256="${PBS_SHA256:-$PBS_SHA256_DEFAULT}"
+
+# Sparkle: the auto-update framework (github.com/sparkle-project/Sparkle).
+# The distribution tarball ships Sparkle.framework plus the appcast tools.
+# Immutable GitHub release asset; the script verifies the download against
+# the pin and aborts on mismatch, same discipline as the Python pin above.
+# The framework is embedded in Contents/Frameworks and linked into the
+# Swift shell; update authorization comes from the EdDSA signature checked
+# against SUPublicEDKey in Info.plist (the app itself stays unsigned).
+SPARKLE_VERSION="2.11.1"
+SPARKLE_FILE="Sparkle-${SPARKLE_VERSION}.tar.xz"
+SPARKLE_URL_DEFAULT="https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/${SPARKLE_FILE}"
+SPARKLE_SHA256_DEFAULT="d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98"
+
+SPARKLE_URL="${SPARKLE_URL:-$SPARKLE_URL_DEFAULT}"
+SPARKLE_SHA256="${SPARKLE_SHA256:-$SPARKLE_SHA256_DEFAULT}"
 
 # Deployment floor for the Swift shell. LSMinimumSystemVersion in
 # Info.plist must match this.
@@ -131,6 +149,16 @@ else
     BUILD_SHA="nogit-$(date +%Y%m%d%H%M%S)"
 fi
 
+# CFBundleVersion is the release version itself (same value as
+# CFBundleShortVersionString): BattlePew version numbers increment with
+# every release, and both Sparkle and the in-app update checker
+# (battletag/updates.py) compare those numbers to decide what is newer.
+# The git short SHA used here before is unordered, so compared as a
+# version it could have made Sparkle skip a real update or offer a
+# downgrade. The short SHA survives only in the package zip name, where
+# it is a label, never a comparison. (Aaron's call, Dec 28, 2026:
+# "use version numbers that increment.")
+
 if [ "$DO_CLEAN" -eq 1 ]; then
     log "Cleaning $OUTPUT_DIR"
     rm -rf "$OUTPUT_DIR"
@@ -176,11 +204,51 @@ else
     fail "Unexpected tarball layout: $EXTRACT_DIR/python/bin/python3 not found."
 fi
 
+# --------------------------------------------------------- Sparkle fetch ---
+
+SPARKLE_TARBALL="$CACHE_DIR/$SPARKLE_FILE"
+if [ ! -f "$SPARKLE_TARBALL" ]; then
+    log "Downloading Sparkle ${SPARKLE_VERSION}…"
+    curl -fsSL -o "$SPARKLE_TARBALL.tmp" "$SPARKLE_URL" || fail "Download failed: $SPARKLE_URL"
+    mv "$SPARKLE_TARBALL.tmp" "$SPARKLE_TARBALL"
+else
+    log "Reusing cached $SPARKLE_FILE"
+fi
+
+log "Verifying Sparkle checksum…"
+SPARKLE_ACTUAL_SHA="$(shasum -a 256 "$SPARKLE_TARBALL" | awk '{print $1}')"
+if [ "$SPARKLE_ACTUAL_SHA" != "$SPARKLE_SHA256" ]; then
+    echo "ERROR: checksum mismatch for $SPARKLE_FILE" >&2
+    echo "  expected: $SPARKLE_SHA256" >&2
+    echo "  actual:   $SPARKLE_ACTUAL_SHA" >&2
+    echo "The pinned hash may be stale or the download corrupt. Fetch the" >&2
+    echo "correct SHA-256 from the Sparkle release page and re-run with" >&2
+    echo "SPARKLE_SHA256=<hash>, or fix the pin." >&2
+    rm -f "$SPARKLE_TARBALL"
+    exit 1
+fi
+
+SPARKLE_EXTRACT_DIR="$CACHE_DIR/sparkle-$SPARKLE_VERSION"
+if [ ! -d "$SPARKLE_EXTRACT_DIR/Sparkle.framework" ]; then
+    log "Extracting Sparkle…"
+    rm -rf "$SPARKLE_EXTRACT_DIR"
+    mkdir -p "$SPARKLE_EXTRACT_DIR"
+    tar -xJf "$SPARKLE_TARBALL" -C "$SPARKLE_EXTRACT_DIR" || fail "Sparkle extraction failed."
+fi
+SPARKLE_FRAMEWORK="$SPARKLE_EXTRACT_DIR/Sparkle.framework"
+[ -d "$SPARKLE_FRAMEWORK" ] || fail "Unexpected Sparkle tarball layout: $SPARKLE_FRAMEWORK not found."
+
 # ---------------------------------------------------------- bundle shell ---
 
 log "Assembling bundle at $APP_PATH"
 rm -rf "$APP_PATH"
 mkdir -p "$CONTENTS/MacOS" "$RESOURCES" "$SERVER_DIR"
+
+# Sparkle.framework (ditto preserves the framework's internal symlinks —
+# Versions/Current and the top-level links — which Sparkle requires
+# intact; bundle validation below checks them).
+mkdir -p "$CONTENTS/Frameworks"
+ditto "$SPARKLE_FRAMEWORK" "$CONTENTS/Frameworks/Sparkle.framework"
 
 # Embedded Python (ditto preserves symlinks/permissions).
 ditto "$PBS_PYTHON_SRC" "$PYTHON_DIR"
@@ -281,12 +349,16 @@ fi
 
 log "Compiling Swift shell (swiftc, macOS $MACOS_DEPLOYMENT_TARGET+)…"
 export MACOSX_DEPLOYMENT_TARGET
-swiftc -O -parse-as-library -o "$CONTENTS/MacOS/BattleTag" "$APP_PROJECT_DIR"/Sources/BattleTag/*.swift \
+swiftc -O -parse-as-library -o "$CONTENTS/MacOS/BattleTag" \
+    -F "$SPARKLE_EXTRACT_DIR" -framework Sparkle \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+    "$APP_PROJECT_DIR"/Sources/BattleTag/*.swift \
     || fail "swiftc failed."
 file "$CONTENTS/MacOS/BattleTag" | grep -q "arm64" || fail "Built executable is not arm64."
 
-# Info.plist (version/build substituted; bundle ID is fixed in the file).
-sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD_SHA/g" \
+# Info.plist (__VERSION__ and __BUILD__ are both the release version;
+# bundle ID is fixed in the file).
+sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$VERSION/g" \
     "$APP_PROJECT_DIR/Resources/Info.plist" > "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 touch "$APP_PATH"
@@ -303,8 +375,23 @@ for required in \
     "$SERVER_DIR/battletag/static/index.html" \
     "$SERVER_DIR/battletag/static/hud.html" \
     "$SERVER_DIR/battletag/static/join.html" \
+    "$CONTENTS/Frameworks/Sparkle.framework/Versions/Current/Sparkle" \
     "$CONTENTS/Info.plist"; do
     [ -e "$required" ] || fail "Bundle validation failed: missing $required"
+done
+
+# Sparkle: the framework resolves its code through Versions/Current, so a
+# copy that flattened the symlinks would pass the existence check above
+# yet break at runtime — check the link itself. And the built Info.plist
+# must carry the Sparkle keys, or every installed copy silently loses
+# auto-update.
+[ -L "$CONTENTS/Frameworks/Sparkle.framework/Versions/Current" ] \
+    || fail "Bundle validation failed: Sparkle.framework Versions/Current is not a symlink (framework copy broke its symlink structure)."
+[ -e "$CONTENTS/Frameworks/Sparkle.framework/Sparkle" ] \
+    || fail "Bundle validation failed: Sparkle.framework/Sparkle does not resolve through its symlinks."
+for su_key in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
+    grep -q "<key>$su_key</key>" "$CONTENTS/Info.plist" \
+        || fail "Bundle validation failed: built Info.plist lacks $su_key."
 done
 log "Bundle validation passed."
 
@@ -313,6 +400,7 @@ log "Bundle validation passed."
     echo "BattlePew $VERSION ($BUILD_SHA)"
     echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname) ($(sw_vers -productVersion), $(uname -m))"
     echo "Embedded Python: $PBS_VERSION ($PBS_RELEASE, $PBS_VARIANT)"
+    echo "Sparkle: $SPARKLE_VERSION (auto-update framework in Contents/Frameworks; updates authorized by EdDSA signature, app itself unsigned)"
     echo "Audio assets: $AUDIO_INCLUDED"
     echo "Custom icon: $ICON_INCLUDED"
     echo "Signing: UNSIGNED (no signature, no notarization — see README.md)"
