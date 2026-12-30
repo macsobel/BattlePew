@@ -366,36 +366,6 @@ printf 'APPL????' > "$CONTENTS/PkgInfo"
 touch "$APP_PATH"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_PATH" >/dev/null 2>&1 || true
 
-# ---------------------------------------------------- ad-hoc signing ---
-# Sparkle's generate_appcast refuses a bundle that fails Apple code
-# signing checks (run 52615860376: "The app failed Apple Code Signing
-# checks", no usable archives), and Sparkle validates the update
-# bundle's signature again at install time, so the bundle must carry a
-# valid signature. It is ad-hoc (identity "-"): no Developer ID, no
-# secrets, no notarization, Gatekeeper posture unchanged. Inside-out,
-# mirroring VPX Manager's build script: Sparkle's nested helpers first,
-# then the framework, then the embedded Python's Mach-O files (deepest
-# first, symlinks skipped), then the main executable, then the bundle
-# itself. Never --deep: it rewrites the framework's symlink structure
-# into unsealed contents that codesign rejects.
-log "Ad-hoc signing the bundle (inside-out)…"
-FW="$CONTENTS/Frameworks/Sparkle.framework"
-codesign --force --sign - "$FW/Versions/B/XPCServices/Downloader.xpc" || fail "codesign failed: Sparkle Downloader.xpc"
-codesign --force --sign - "$FW/Versions/B/XPCServices/Installer.xpc" || fail "codesign failed: Sparkle Installer.xpc"
-codesign --force --sign - "$FW/Versions/B/Updater.app" || fail "codesign failed: Sparkle Updater.app"
-codesign --force --sign - "$FW/Versions/B/Autoupdate" || fail "codesign failed: Sparkle Autoupdate"
-codesign --force --sign - "$FW" || fail "codesign failed: Sparkle.framework"
-while IFS= read -r candidate; do
-    if file "$candidate" | grep -q "Mach-O"; then
-        codesign --force --sign - "$candidate" || fail "codesign failed: $candidate"
-    fi
-done < <(find "$PYTHON_DIR/bin" "$PYTHON_DIR/lib" -type f | sort -r)
-codesign --force --sign - "$CONTENTS/MacOS/BattleTag" || fail "codesign failed: BattleTag executable"
-codesign --force --sign - "$APP_PATH" || fail "codesign failed: BattlePew.app"
-codesign --verify --strict "$APP_PATH" || fail "codesign verification failed: BattlePew.app"
-codesign --verify --strict "$FW" || fail "codesign verification failed: Sparkle.framework"
-log "Ad-hoc signing verified."
-
 # ---------------------------------------------------------- validation ---
 
 for required in \
@@ -447,6 +417,7 @@ if [ "$DO_SMOKE_TEST" -eq 1 ]; then
     (
         cd "$SERVER_DIR"
         PYTHONPATH="$DEPS_DIR" BATTLETAG_PORT="$SMOKE_PORT" \
+            PYTHONDONTWRITEBYTECODE=1 \
             BATTLETAG_DISABLE_UPDATE_CHECK=1 \
             "$PYTHON_BIN" run_battletag.py --host 127.0.0.1 --port "$SMOKE_PORT" \
             >"$SMOKE_LOG" 2>&1 &
@@ -474,6 +445,42 @@ if [ "$DO_SMOKE_TEST" -eq 1 ]; then
         fail "Smoke test FAILED: bundled server did not answer /api/state. See $SMOKE_LOG"
     fi
 fi
+
+# ---------------------------------------------------- ad-hoc signing ---
+# Signing runs LAST, after the smoke test, and nothing executes from
+# the bundle afterwards: Sparkle's generate_appcast strict-checks the
+# seal, and any file added after signing breaks it (run 52755094280:
+# the smoke test's __pycache__ .pyc files landed after the seal,
+# SecCSResourceAdded, error -67054, "No usable archives found"). The
+# smoke test now also runs with PYTHONDONTWRITEBYTECODE=1, the same
+# guard the app itself uses at runtime (ServerManager.swift), and the
+# sweep below removes any bytecode that still slipped in before the
+# seal is applied.
+# The signature is ad-hoc (identity "-"): no Developer ID, no secrets,
+# no notarization, Gatekeeper posture unchanged. Inside-out, mirroring
+# VPX Manager's build script: Sparkle's nested helpers first, then the
+# framework, then the embedded Python's Mach-O files (deepest first,
+# symlinks skipped), then the main executable, then the bundle itself.
+# Never --deep: it rewrites the framework's symlink structure into
+# unsealed contents that codesign rejects.
+log "Ad-hoc signing the bundle (inside-out)…"
+find "$APP_PATH" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
+FW="$CONTENTS/Frameworks/Sparkle.framework"
+codesign --force --sign - "$FW/Versions/B/XPCServices/Downloader.xpc" || fail "codesign failed: Sparkle Downloader.xpc"
+codesign --force --sign - "$FW/Versions/B/XPCServices/Installer.xpc" || fail "codesign failed: Sparkle Installer.xpc"
+codesign --force --sign - "$FW/Versions/B/Updater.app" || fail "codesign failed: Sparkle Updater.app"
+codesign --force --sign - "$FW/Versions/B/Autoupdate" || fail "codesign failed: Sparkle Autoupdate"
+codesign --force --sign - "$FW" || fail "codesign failed: Sparkle.framework"
+while IFS= read -r candidate; do
+    if file "$candidate" | grep -q "Mach-O"; then
+        codesign --force --sign - "$candidate" || fail "codesign failed: $candidate"
+    fi
+done < <(find "$PYTHON_DIR/bin" "$PYTHON_DIR/lib" -type f | sort -r)
+codesign --force --sign - "$CONTENTS/MacOS/BattleTag" || fail "codesign failed: BattleTag executable"
+codesign --force --sign - "$APP_PATH" || fail "codesign failed: BattlePew.app"
+codesign --verify --strict "$APP_PATH" || fail "codesign verification failed: BattlePew.app"
+codesign --verify --strict "$FW" || fail "codesign verification failed: Sparkle.framework"
+log "Ad-hoc signing verified."
 
 # ------------------------------------------------------------ package ---
 
