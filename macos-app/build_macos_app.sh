@@ -16,8 +16,10 @@
 #
 # Requirements: Apple Silicon Mac, macOS 13+, Xcode Command Line Tools
 # (for swiftc/sips/iconutil/ditto), curl, ~2 GB free. Full Xcode is NOT
-# required. The build is UNSIGNED (Aaron's decision, Nov 13 2026): no
-# signing identity, no secrets, no notarization. See README.md for the
+# required. The build carries an AD-HOC signature only: no Developer ID,
+# no signing secrets, no notarization (Aaron's no-identity posture,
+# Nov 13 2026). Sparkle requires a valid code signature on the bundle,
+# and ad-hoc is the minimum that satisfies it. See README.md for the
 # first-launch Gatekeeper behavior that follows from that choice.
 #
 # Usage:
@@ -134,7 +136,7 @@ fail() { echo "[build] ERROR: $*" >&2; exit 1; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "This script only runs on macOS (uname: $(uname -s))."
 [ "$(uname -m)" = "arm64" ] || fail "Apple Silicon (arm64) only in v1; this Mac reports '$(uname -m)'. Intel builds are out of scope — see README.md."
-for tool in swiftc curl tar shasum ditto iconutil sips rsync; do
+for tool in swiftc curl tar shasum ditto iconutil sips rsync codesign; do
     command -v "$tool" >/dev/null 2>&1 || fail "Required tool missing: $tool (install the Xcode Command Line Tools: xcode-select --install)"
 done
 [ -d "$REPO_ROOT/battletag" ] || fail "battletag/ not found under $REPO_ROOT — run from a BattleTag-macOS checkout."
@@ -364,6 +366,36 @@ printf 'APPL????' > "$CONTENTS/PkgInfo"
 touch "$APP_PATH"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_PATH" >/dev/null 2>&1 || true
 
+# ---------------------------------------------------- ad-hoc signing ---
+# Sparkle's generate_appcast refuses a bundle that fails Apple code
+# signing checks (run 52615860376: "The app failed Apple Code Signing
+# checks", no usable archives), and Sparkle validates the update
+# bundle's signature again at install time, so the bundle must carry a
+# valid signature. It is ad-hoc (identity "-"): no Developer ID, no
+# secrets, no notarization, Gatekeeper posture unchanged. Inside-out,
+# mirroring VPX Manager's build script: Sparkle's nested helpers first,
+# then the framework, then the embedded Python's Mach-O files (deepest
+# first, symlinks skipped), then the main executable, then the bundle
+# itself. Never --deep: it rewrites the framework's symlink structure
+# into unsealed contents that codesign rejects.
+log "Ad-hoc signing the bundle (inside-out)…"
+FW="$CONTENTS/Frameworks/Sparkle.framework"
+codesign --force --sign - "$FW/Versions/B/XPCServices/Downloader.xpc" || fail "codesign failed: Sparkle Downloader.xpc"
+codesign --force --sign - "$FW/Versions/B/XPCServices/Installer.xpc" || fail "codesign failed: Sparkle Installer.xpc"
+codesign --force --sign - "$FW/Versions/B/Updater.app" || fail "codesign failed: Sparkle Updater.app"
+codesign --force --sign - "$FW/Versions/B/Autoupdate" || fail "codesign failed: Sparkle Autoupdate"
+codesign --force --sign - "$FW" || fail "codesign failed: Sparkle.framework"
+while IFS= read -r candidate; do
+    if file "$candidate" | grep -q "Mach-O"; then
+        codesign --force --sign - "$candidate" || fail "codesign failed: $candidate"
+    fi
+done < <(find "$PYTHON_DIR/bin" "$PYTHON_DIR/lib" -type f | sort -r)
+codesign --force --sign - "$CONTENTS/MacOS/BattleTag" || fail "codesign failed: BattleTag executable"
+codesign --force --sign - "$APP_PATH" || fail "codesign failed: BattlePew.app"
+codesign --verify --strict "$APP_PATH" || fail "codesign verification failed: BattlePew.app"
+codesign --verify --strict "$FW" || fail "codesign verification failed: Sparkle.framework"
+log "Ad-hoc signing verified."
+
 # ---------------------------------------------------------- validation ---
 
 for required in \
@@ -400,10 +432,10 @@ log "Bundle validation passed."
     echo "BattlePew $VERSION ($BUILD_SHA)"
     echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname) ($(sw_vers -productVersion), $(uname -m))"
     echo "Embedded Python: $PBS_VERSION ($PBS_RELEASE, $PBS_VARIANT)"
-    echo "Sparkle: $SPARKLE_VERSION (auto-update framework in Contents/Frameworks; updates authorized by EdDSA signature, app itself unsigned)"
+    echo "Sparkle: $SPARKLE_VERSION (auto-update framework in Contents/Frameworks; updates authorized by EdDSA signature)"
     echo "Audio assets: $AUDIO_INCLUDED"
     echo "Custom icon: $ICON_INCLUDED"
-    echo "Signing: UNSIGNED (no signature, no notarization — see README.md)"
+    echo "Signing: ad-hoc signature only (no Developer ID, no notarization — see README.md)"
 } > "$OUTPUT_DIR/BUILD_MANIFEST.txt"
 
 # --------------------------------------------------------- smoke test ---
@@ -464,6 +496,7 @@ if [ -n "$ZIP_PATH" ]; then
     log "Package: $ZIP_PATH"
 fi
 echo ""
-echo "This build is UNSIGNED. First launch on a Mac that downloaded it will"
-echo "show a Gatekeeper warning — see macos-app/README.md 'First launch' for"
-echo "the exact steps (right-click > Open, or remove the quarantine flag)."
+echo "This build is ad-hoc signed only (no Developer ID, not notarized)."
+echo "First launch on a Mac that downloaded it will show a Gatekeeper"
+echo "warning — see macos-app/README.md 'First launch' for the exact steps"
+echo "(right-click > Open, or remove the quarantine flag)."

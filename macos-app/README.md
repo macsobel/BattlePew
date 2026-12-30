@@ -15,7 +15,10 @@ join over Wi-Fi by scanning the QR code, exactly as before.
 > is treated as working. Do not skip it.
 
 > **Unsigned build.** Aaron chose an UNSIGNED build (Nov 13, 2026): no
-> Developer ID certificate, no notarization, no signing secrets. The app
+> Developer ID certificate, no notarization, no signing secrets. The
+> bundle carries an ad-hoc code signature only, because Sparkle refuses
+> update bundles that fail Apple code signing checks; an ad-hoc
+> signature has no identity and changes nothing about trust. The app
 > works, but macOS Gatekeeper will warn on first launch. See
 > [First launch](#first-launch-gatekeeper--unsigned-build) for the exact
 > behavior and workaround.
