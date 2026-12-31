@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>BattlePew</title>
+        <item>
+            <title>2.1.2</title>
+            <pubDate>Thu, 31 Dec 2026 17:58:38 +0000</pubDate>
+            <sparkle:version>2.1.2</sparkle:version>
+            <sparkle:shortVersionString>2.1.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/macsobel/BattlePew/releases/download/v2.1.2/BattlePew-macOS-2.1.2-58e1a99.zip" length="45134689" type="application/octet-stream" sparkle:edSignature="3VrEOIV4OUknGJV5jzTn6B+oXDuZzuhOtzgbAsf03hmrHm+eYnnsRVtdyUvdI0eQBilAPuCc8IkvxHUXi+6/CA=="/>
+        </item>
+    </channel>
+</rss>
